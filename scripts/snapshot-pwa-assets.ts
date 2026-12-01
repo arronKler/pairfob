@@ -23,10 +23,16 @@ export async function snapshotPwaAssets(origin: string, destination: string): Pr
     if (!scanned.has(file)) pending.add(file);
   };
   const discover = (text: string) => {
-    // The pre-manifest build emits Vite imports, dependency maps and new URL()
-    // references as quoted asset filenames. Follow those transitively once.
-    const pattern = new RegExp(`["'](?:/assets/|assets/|\\./)?(${filename})["']`, "g");
+    // Anything that names a generated asset by path is a reference.
+    const pattern = new RegExp(`["'](?:/assets/|assets/)(${filename})["']`, "g");
     for (const match of text.matchAll(pattern)) add(match[1]);
+    // A bare name is only a reference in import syntax. Vite emits the imports
+    // of the pre-manifest build and of `new URL("./x", import.meta.url)` this
+    // way, but a chunk also quotes plain strings that happen to parse as an
+    // asset name (QA fixtures build `new File([...], "error-screenshot.png")`);
+    // those are not files and must not be fetched.
+    const bare = new RegExp(`(?:\\bfrom\\s*|\\bimport\\s*\\(?\\s*|\\bnew\\s+URL\\s*\\(\\s*)["'](?:\\./)?(${filename})["']`, "g");
+    for (const match of text.matchAll(bare)) add(match[1]);
     const css = new RegExp(`url\\(["']?(?:/assets/|\\./)?(${filename})["']?\\)`, "g");
     for (const match of text.matchAll(css)) add(match[1]);
   };
