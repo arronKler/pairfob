@@ -246,8 +246,15 @@ func offerPairingOnStart(_ int, explicitCode string) bool {
 }
 
 func announceStartup(eng *daemon.Engine, sock, explicitCode string) error {
-	if offerPairingOnStart(eng.PairingStatus().Devices, explicitCode) {
+	status := eng.PairingStatus()
+	if status.RelayReplaced {
+		return nil
+	}
+	if offerPairingOnStart(status.Devices, explicitCode) {
 		offer, err := eng.OpenPairing(explicitCode)
+		if errors.Is(err, daemon.ErrRelayReplaced) {
+			return nil
+		}
 		if err != nil {
 			return fmt.Errorf("pairing: %w", err)
 		}
@@ -283,7 +290,7 @@ func (a liveAdmin) Status() admin.Pairing {
 	return admin.Pairing{
 		Ref: st.Ref, Code: st.Code, URL: st.URL, Loc: st.Loc,
 		Admitted: st.Admitted, Ready: st.Ready, Devices: st.Devices,
-		ExpiresAt: st.ExpiresAt, Host: a.eng.HostName(), Runtime: a.eng.RuntimeKind(), P2P: &p2p,
+		ExpiresAt: st.ExpiresAt, Host: a.eng.HostName(), Runtime: a.eng.RuntimeKind(), P2P: &p2p, RelayReplaced: st.RelayReplaced,
 	}
 }
 

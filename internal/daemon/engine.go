@@ -182,6 +182,7 @@ type Engine struct {
 
 	pairOpenMu    sync.Mutex
 	mu            sync.Mutex
+	relayReplaced bool
 	pair          *pairingSlot
 	sessions      map[[16]byte]*sess
 	byDevice      map[string][16]byte
@@ -235,6 +236,7 @@ type Engine struct {
 const PairingTTLDefault = 180 * time.Second
 
 type PairingStatus struct {
+	RelayReplaced       bool
 	Ref, Code, URL, Loc string
 	Admitted            bool
 	Ready               bool

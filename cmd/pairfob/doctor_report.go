@@ -5,6 +5,7 @@ import (
 	"io"
 	"time"
 
+	"pairfob/internal/daemon"
 	"pairfob/internal/state"
 )
 
@@ -35,6 +36,7 @@ type doctorReport struct {
 	Enrolled       bool                 `json:"enrolled"`
 	Origin         string               `json:"origin"`
 	OriginNote     string               `json:"origin_note"`
+	RelayReplaced  bool                 `json:"relay_replaced,omitempty"`
 	P2P            *bool                `json:"p2p"`
 	Schema         int                  `json:"schema"`
 	Recovery       doctorRecoveryReport `json:"recovery"`
@@ -43,7 +45,8 @@ type doctorReport struct {
 
 func newDoctorReport(h health, schema int, now time.Time) doctorReport {
 	report := doctorReport{
-		OK:             h.Running && h.RuntimeOK,
+		OK:             h.Running && h.RuntimeOK && !h.RelayReplaced,
+		RelayReplaced:  h.RelayReplaced,
 		Version:        h.Version,
 		Running:        h.Running,
 		RunningVersion: h.RunningVersion,
@@ -68,6 +71,9 @@ func newDoctorReport(h health, schema int, now time.Time) doctorReport {
 	}
 	if h.Recovery.Note != "" {
 		report.Recovery = doctorRecoveryReport{Note: h.Recovery.Note, Advice: h.Recovery.advice()}
+	}
+	if h.RelayReplaced {
+		report.Recovery = doctorRecoveryReport{Note: "relay connection replaced", Advice: daemon.ErrRelayReplaced.Error()}
 	}
 	return report
 }

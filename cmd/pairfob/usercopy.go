@@ -3,6 +3,8 @@ package main
 import (
 	"errors"
 	"strings"
+
+	"pairfob/internal/daemon"
 )
 
 func enrollNotice(code string) string {
@@ -47,6 +49,8 @@ func pairSlotError(err error) error {
 		return err
 	}
 	switch msg {
+	case daemon.ErrRelayReplaced.Error():
+		return daemon.ErrRelayReplaced
 	case "pair_ref does not match the active pairing", "pairing closed before phone proof", "no active pairing", "pair_ref required":
 		return errors.New("that pairing slot is gone. Run pairfob pair again.")
 	default:
