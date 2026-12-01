@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -53,9 +54,34 @@ func normalizePairCode(code string) (string, error) {
 	return norm, nil
 }
 
+var ErrRelayReplaced = errors.New("another Pairfob instance connected with this identity. To use this instance, stop the other one, then restart Pairfob here (pairfob service restart for an installed service)")
+
+// PauseReplacedRelay invalidates offers owned by the displaced connection.
+// Only a new daemon process will attempt registration again.
+func (e *Engine) PauseReplacedRelay() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.relayReplaced = true
+	e.signalPairOpenLocked(e.pair, ErrRelayReplaced)
+	e.burnPairLocked(e.pair)
+}
+
 func (e *Engine) OpenPairing(code string) (PairingStatus, error) {
+	return e.OpenPairingContext(context.Background(), code)
+}
+
+func (e *Engine) OpenPairingContext(ctx context.Context, code string) (PairingStatus, error) {
 	e.pairOpenMu.Lock()
 	defer e.pairOpenMu.Unlock()
+	e.mu.Lock()
+	replaced := e.relayReplaced
+	e.mu.Unlock()
+	if replaced {
+		return PairingStatus{}, ErrRelayReplaced
+	}
+	if err := ctx.Err(); err != nil {
+		return PairingStatus{}, err
+	}
 	if e.DaemonID == "" {
 		return PairingStatus{}, errors.New("daemon must register before pairing")
 	}
@@ -90,6 +116,14 @@ func (e *Engine) OpenPairing(code string) (PairingStatus, error) {
 	}
 
 	e.mu.Lock()
+	if e.relayReplaced {
+		e.mu.Unlock()
+		return PairingStatus{}, ErrRelayReplaced
+	}
+	if err := ctx.Err(); err != nil {
+		e.mu.Unlock()
+		return PairingStatus{}, err
+	}
 	oldRef := e.burnPairLocked(e.pair)
 	e.pair = pair
 	e.mu.Unlock()
@@ -105,12 +139,17 @@ func (e *Engine) OpenPairing(code string) (PairingStatus, error) {
 		return PairingStatus{}, err
 	}
 	if e.muxVersion() == 2 {
-		if err := e.waitPairOpenAck(pair); err != nil {
+		if err := e.waitPairOpenAck(ctx, pair); err != nil {
 			return PairingStatus{}, err
 		}
 	}
 	expiry := time.AfterFunc(ttl, func() { e.expirePairing(pair) })
 	e.mu.Lock()
+	if e.relayReplaced {
+		expiry.Stop()
+		e.mu.Unlock()
+		return PairingStatus{}, ErrRelayReplaced
+	}
 	if e.pair == pair && !pair.closed {
 		pair.expiry = expiry
 	} else {
@@ -158,12 +197,15 @@ func (e *Engine) pairOpenAckWait() time.Duration {
 	return 15 * time.Second
 }
 
-func (e *Engine) waitPairOpenAck(pair *pairingSlot) error {
+func (e *Engine) waitPairOpenAck(ctx context.Context, pair *pairingSlot) error {
 	timer := time.NewTimer(e.pairOpenAckWait())
 	defer timer.Stop()
 	select {
 	case err := <-pair.openWait:
 		return err
+	case <-ctx.Done():
+		e.failPairOpen(pair.ref, ctx.Err())
+		return ctx.Err()
 	case <-timer.C:
 	}
 	e.mu.Lock()
@@ -294,6 +336,9 @@ func (e *Engine) expirePairing(pair *pairingSlot) {
 func (e *Engine) Admit(ref string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if e.relayReplaced {
+		return ErrRelayReplaced
+	}
 	pair := e.pair
 	if pair == nil || pair.closed || ref == "" || ref != pair.ref {
 		return errors.New("pair_ref does not match the active pairing")
@@ -326,6 +371,10 @@ func (e *Engine) Deny(ref string) error {
 // code for this exact slot. It does not authorize the pairing.
 func (e *Engine) WaitPairingReady(ref string) (PairingStatus, error) {
 	e.mu.Lock()
+	if e.relayReplaced {
+		e.mu.Unlock()
+		return PairingStatus{}, ErrRelayReplaced
+	}
 	pair := e.pair
 	if pair == nil || pair.closed || ref == "" || ref != pair.ref {
 		e.mu.Unlock()
@@ -342,6 +391,9 @@ func (e *Engine) WaitPairingReady(ref string) (PairingStatus, error) {
 	<-ready
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if e.relayReplaced {
+		return PairingStatus{}, ErrRelayReplaced
+	}
 	if e.pair != pair || pair.closed || !pair.confirmVerified {
 		return PairingStatus{}, errors.New("pairing closed before phone proof")
 	}
@@ -350,7 +402,7 @@ func (e *Engine) WaitPairingReady(ref string) (PairingStatus, error) {
 
 func (e *Engine) pairingStatusLocked(pair *pairingSlot) PairingStatus {
 	if pair == nil || pair.closed {
-		return PairingStatus{Devices: e.pairedCountLocked()}
+		return PairingStatus{Devices: e.pairedCountLocked(), RelayReplaced: e.relayReplaced}
 	}
 	loc := ""
 	if pair.locReady {

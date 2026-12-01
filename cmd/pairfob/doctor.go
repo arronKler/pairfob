@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"pairfob/internal/admin"
+	"pairfob/internal/daemon"
 	"pairfob/internal/runtime"
 	"pairfob/internal/state"
 )
@@ -33,6 +34,7 @@ type health struct {
 	Enrolled         bool
 	Origin           string
 	OriginNote       string
+	RelayReplaced    bool
 	P2P              *bool
 }
 
@@ -44,7 +46,7 @@ func doctorCommand(args []string, sock string) error {
 			return err
 		}
 		renderDoctorHuman(os.Stdout, h, sock)
-		if !h.Running || !h.RuntimeOK {
+		if !h.Running || !h.RuntimeOK || h.RelayReplaced {
 			return errDoctor
 		}
 		return nil
@@ -114,8 +116,9 @@ func gatherHealth(sock string) (health, error) {
 			h.ProcessNote = "could not verify the running version"
 		}
 		h.P2P = nil
-		if liveP2P, liveErr := loadDaemonP2P(sock); liveErr == nil {
-			h.P2P = liveP2P
+		if status, liveErr := loadDaemonStatus(sock); liveErr == nil {
+			h.P2P = status.P2P
+			h.RelayReplaced = status.RelayReplaced
 		}
 		if live, liveErr := loadPhones(sock); liveErr == nil {
 			h.Phones = len(live)
@@ -267,7 +270,9 @@ func writeDoctor(w io.Writer, h health) {
 	} else {
 		fmt.Fprintf(w, "  Origin      %s\n", origin)
 	}
-	if h.Running {
+	if h.RelayReplaced {
+		fmt.Fprintf(w, "  Relay       %s\n", daemon.ErrRelayReplaced)
+	} else if h.Running {
 		fmt.Fprintln(w, "\n  pairfob pair     pair a device")
 		fmt.Fprintln(w, "  pairfob list     what's paired")
 	} else {
@@ -309,16 +314,16 @@ func terminalCount(n int) string {
 	return fmt.Sprintf("%d terminals", n)
 }
 
-func loadDaemonP2P(sock string) (*bool, error) {
+func loadDaemonStatus(sock string) (admin.Pairing, error) {
 	resp, err := admin.Call(sock, admin.Request{Op: "pair.status"})
 	if err != nil {
-		return nil, notRunning(err)
+		return admin.Pairing{}, notRunning(err)
 	}
 	var status admin.Pairing
 	if len(resp.Result) == 0 || json.Unmarshal(resp.Result, &status) != nil {
-		return nil, errors.New("pairfob returned an invalid status")
+		return admin.Pairing{}, errors.New("pairfob returned an invalid status")
 	}
-	return status.P2P, nil
+	return status, nil
 }
 
 func writeLiveSnapshot(w io.Writer, sock string) error {
@@ -327,6 +332,10 @@ func writeLiveSnapshot(w io.Writer, sock string) error {
 		return err
 	}
 	fmt.Fprintln(w, "Pairfob is running.")
+	if h.RelayReplaced {
+		fmt.Fprintln(w, daemon.ErrRelayReplaced)
+		return nil
+	}
 	switch h.Phones {
 	case 0:
 		fmt.Fprintln(w, "Nothing paired yet.")
