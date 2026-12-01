@@ -18,17 +18,18 @@ import (
 const socketName = "pairfob.sock"
 
 type Pairing struct {
-	Ref       string    `json:"pair_ref,omitempty"`
-	Code      string    `json:"code,omitempty"`
-	URL       string    `json:"pair_url,omitempty"`
-	Loc       string    `json:"pair_loc,omitempty"`
-	Admitted  bool      `json:"admitted"`
-	Ready     bool      `json:"ready"`
-	Devices   int       `json:"devices"`
-	ExpiresAt time.Time `json:"expires_at,omitempty"`
-	Host      string    `json:"host,omitempty"`
-	Runtime   string    `json:"runtime,omitempty"`
-	P2P       *bool     `json:"p2p,omitempty"`
+	RelayReplaced bool      `json:"relay_replaced,omitempty"`
+	Ref           string    `json:"pair_ref,omitempty"`
+	Code          string    `json:"code,omitempty"`
+	URL           string    `json:"pair_url,omitempty"`
+	Loc           string    `json:"pair_loc,omitempty"`
+	Admitted      bool      `json:"admitted"`
+	Ready         bool      `json:"ready"`
+	Devices       int       `json:"devices"`
+	ExpiresAt     time.Time `json:"expires_at,omitempty"`
+	Host          string    `json:"host,omitempty"`
+	Runtime       string    `json:"runtime,omitempty"`
+	P2P           *bool     `json:"p2p,omitempty"`
 }
 
 // Device is the operator-visible device row. It must never carry a PSK, UA,

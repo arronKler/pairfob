@@ -1,12 +1,16 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"log"
 	"math/rand/v2"
 	"os"
 	"sync"
 	"time"
+
+	"github.com/gorilla/websocket"
 
 	"pairfob/internal/daemon"
 	"pairfob/internal/envelope"
@@ -145,6 +149,13 @@ func runRelayWith(link *relayLink, eng *daemon.Engine, relayURL, join string, fi
 			return conn.RecvWithin(relayRegisterTimeout)
 		}); err != nil {
 			conn.Close()
+			if isReplacedClose(err) {
+				pauseRelay(eng)
+				if !firstDone {
+					first <- nil
+				}
+				return
+			}
 			if code, refused := daemon.RegisterRejection(err); refused {
 				// The identity itself was refused, so a fast retry only hammers
 				// the relay. A local re-pair changes the credential and is
@@ -170,48 +181,11 @@ func runRelayWith(link *relayLink, eng *daemon.Engine, relayURL, join string, fi
 			first <- nil
 			firstDone = true
 		}
-		if needNewPair {
-			offer, err := eng.OpenPairing("")
-			if err != nil {
-				log.Printf("open replacement pairing: %v", err)
-			} else {
-				fmt.Println("\nRelay reconnected; pairing code rotated:")
-				_ = pairingqr.Print(os.Stdout, pairingqr.Offer{Code: offer.Code, Ref: offer.Ref, URL: offer.URL, Loc: offer.Loc}, time.Until(offer.ExpiresAt))
-				log.Printf("relay reconnected; pairing rotated pair_ref=%s", offer.Ref)
-				needNewPair = false
-			}
-		} else {
-			eng.RefreshPairing()
-		}
 		connectedAt := retry.now()
-		heartbeatStop := make(chan struct{})
-		heartbeatDone := make(chan struct{})
-		go func() {
-			runRelayHeartbeat(conn, relayHeartbeatInterval, heartbeatStop)
-			close(heartbeatDone)
-		}()
-		var recvErr error
-		for {
-			frame, err := conn.Recv()
-			if err != nil {
-				recvErr = err
-				break
-			}
-			daemon.TraceFrame("recv", frame)
-			if err := link.pipe.Send(frame); err != nil {
-				close(heartbeatStop)
-				<-heartbeatDone
-				link.clear(conn)
-				conn.Close()
-				return
-			}
-		}
-		close(heartbeatStop)
-		<-heartbeatDone
-		link.clear(conn)
-		conn.Close()
-		if eng.ResetTransport() {
-			needNewPair = true
+		rotateAgain, recvErr := serveRelayConnection(link, eng, conn, needNewPair)
+		needNewPair = eng.ResetTransport() || rotateAgain
+		if recvErr == nil || isReplacedClose(recvErr) {
+			return
 		}
 		delay, next := relayReconnectBackoff(retry.now().Sub(connectedAt), backoff)
 		if !retryAfter(retry, "relay disconnected", delay, recvErr, stop) {
@@ -219,6 +193,59 @@ func runRelayWith(link *relayLink, eng *daemon.Engine, relayURL, join string, fi
 		}
 		backoff = next
 	}
+}
+
+func isReplacedClose(err error) bool {
+	var closeErr *websocket.CloseError
+	return errors.As(err, &closeErr) && closeErr.Code == websocket.CloseNormalClosure && closeErr.Text == "replaced"
+}
+
+func pauseRelay(eng *daemon.Engine) {
+	eng.PauseReplacedRelay()
+	log.Printf("relay reconnect paused: %v", daemon.ErrRelayReplaced)
+}
+
+// The read loop must be running while the restored offer waits for PAIR_OPEN.
+func serveRelayConnection(link *relayLink, eng *daemon.Engine, conn *wsnet.Conn, rotate bool) (rotateAgain bool, recvErr error) {
+	ctx, cancel := context.WithCancel(context.Background())
+	var tasks sync.WaitGroup
+	tasks.Go(func() { runRelayHeartbeat(conn, relayHeartbeatInterval, ctx.Done()) })
+	if rotate {
+		tasks.Go(func() {
+			offer, err := eng.OpenPairingContext(ctx, "")
+			if err != nil {
+				rotateAgain = true
+				if ctx.Err() == nil {
+					log.Printf("open replacement pairing: %v", err)
+				}
+				return
+			}
+			fmt.Println("\nRelay reconnected; pairing code rotated:")
+			_ = pairingqr.Print(os.Stdout, pairingqr.Offer{Code: offer.Code, Ref: offer.Ref, URL: offer.URL, Loc: offer.Loc}, time.Until(offer.ExpiresAt))
+			log.Printf("relay reconnected; pairing rotated pair_ref=%s", offer.Ref)
+		})
+	} else {
+		eng.RefreshPairing()
+	}
+	for {
+		frame, err := conn.Recv()
+		if err != nil {
+			recvErr = err
+			break
+		}
+		daemon.TraceFrame("recv", frame)
+		if err := link.pipe.Send(frame); err != nil {
+			break
+		}
+	}
+	link.clear(conn)
+	if isReplacedClose(recvErr) {
+		pauseRelay(eng)
+	}
+	cancel()
+	conn.Close()
+	tasks.Wait()
+	return
 }
 
 func retryAfter(retry relayRetry, label string, delay time.Duration, err error, stop <-chan struct{}) bool {
