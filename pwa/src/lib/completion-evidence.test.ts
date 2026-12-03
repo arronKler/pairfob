@@ -58,16 +58,26 @@ describe("transcript completion receipts", () => {
     }
   });
 
-  test("replacement, removal, submission and session changes still retire receipts", () => {
+  test("replacement, submission and session changes still retire receipts", () => {
     for (const change of [{ terminalId: "t2" }, { agentInstanceId: "a2" }, { runtimeSession: "other" }]) {
       const result = projectCompletionAttention([{ ...first, ...change }], { p1: "done" }, read());
       expect(result.agents[0].status).toBe("done");
       expect(result.seen).toEqual({});
     }
-    expect(projectCompletionAttention([], { p1: "done" }, read()).seen).toEqual({});
+    const gap = projectCompletionAttention([], { p1: "done" }, read());
+    expect(projectCompletionAttention([first], {}, gap.seen).agents[0].status).toBe("idle");
+    expect(projectCompletionAttention([{ ...first, completionId: "b".repeat(64) }], {}, gap.seen).agents[0].status).toBe("done");
     const sent = projectAgentSubmission([first], { p1: "done" }, read(), "p1");
     expect(sent.seen).toEqual({});
     expect(projectCompletionAttention([first], sent.runtimeStatuses, sent.seen).agents[0].status).toBe("done");
+  });
+
+  test("a fresh read takes precedence over an absent receipt at the storage limit", () => {
+    const token = read().p1;
+    const full = Object.fromEntries(Array.from({ length: 512 }, (_, i) => [`old-${i}`, token]));
+    const updated = markCompletionSeen(full, { p1: "done" }, "p1", [first]);
+    expect(Object.keys(updated)).toHaveLength(512);
+    expect(parseSeenCompletions(JSON.stringify(updated)).p1).toBe(token);
   });
 
   test("old receipts upgrade only at the exact acknowledged observation", () => {
@@ -108,7 +118,7 @@ describe("transcript completion receipts", () => {
     }
   });
 
-  test("unbound agents ignore sequence-only redetection but still report new output", () => {
+  test("unbound agents stay read across redraws and rearm after observed work", () => {
     const unbound = { ...first, completionId: undefined, revision: 20 };
     const seen = markCompletionSeen({}, { p1: "done" }, "p1", [unbound]);
     const redetected = { ...unbound, stateChangeSeq: 30 };
@@ -127,7 +137,7 @@ describe("transcript completion receipts", () => {
     const missing = projectCompletionAttention([{ ...redetected, revision: undefined }], { p1: "done" }, seen);
     expect(missing.agents[0].status).toBe("unknown");
     expect(missing.seen).toBe(seen);
-    expect(projectCompletionAttention([{ ...redetected, revision: 21 }], { p1: "done" }, seen).agents[0].status).toBe("done");
+    expect(projectCompletionAttention([{ ...redetected, revision: 21 }], {}, seen).agents[0].status).toBe("idle");
     // The first transcript binding must not swallow new output just because
     // Herdr has not advanced its state sequence yet.
     expect(projectCompletionAttention([{ ...unbound, revision: 21, completionId: first.completionId }], { p1: "done" }, seen).agents[0].status).toBe("done");

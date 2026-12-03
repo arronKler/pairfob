@@ -234,8 +234,13 @@ describe("dashboard domain", () => {
     expect(dashboardStore.get().agents.map(a => a.status)).toEqual(["idle", "idle", "idle"]);
     replaceAgentsFromSnapshot({ ...finished, panes: finished.panes!.map((pane, i) => ({ ...pane, state_change_seq: i === 1 ? 8 : 7 })) });
     expect(dashboardStore.get().agents.map(a => a.status)).toEqual(["idle", "done", "idle"]);
+    // Partial and empty reconnect snapshots can both reach persisted storage.
+    replaceAgentsFromSnapshot({ panes: finished.panes!.slice(0, 1) });
     replaceAgentsFromSnapshot({ panes: [] });
-    expect(loadCompletionSeen()).toEqual({});
+    resetDashboard();
+    reloadCompletionSeen();
+    replaceAgentsFromSnapshot(finished);
+    expect(dashboardStore.get().agents.map(a => a.status)).toEqual(["idle", "done", "idle"]);
   });
 
   test("bulk read receipts survive persisted runtime churn; only fresh task evidence rearms", () => {
