@@ -4,6 +4,8 @@ import type { AgentStatus } from "./ranking";
 export type RuntimeAgentStatuses = Record<string, AgentStatus>;
 export type SeenCompletions = Record<string, true | string>;
 
+const receiptLimit = 512;
+
 export function runtimeAgentStatuses(agents: DashboardAgentCard[]): RuntimeAgentStatuses {
   return Object.fromEntries(agents.map((agent) => [agent.paneId, agent.status]));
 }
@@ -55,6 +57,10 @@ function sameOccupant(agent: DashboardAgentCard, saved: Receipt): boolean {
     (!agent.agentInstanceId || saved[2] === agent.agentInstanceId);
 }
 
+function identifiable(saved: Receipt): boolean {
+  return Boolean(saved[1] || saved[2] || typeof saved[3] === "string");
+}
+
 function completeOccupant(agent: DashboardAgentCard, saved: Receipt): boolean {
   return saved[0] === (agent.runtimeSession || "") && saved[1] === (agent.terminalId || "") && saved[2] === (agent.agentInstanceId || "");
 }
@@ -72,7 +78,12 @@ function acknowledgementMatches(agent: DashboardAgentCard, value: true | string 
   // re-arm that pane or replace the newer receipt.
   return !agent.completionId && saved !== null && completeOccupant(agent, saved) && typeof saved[3] !== "string" &&
     ((typeof saved[3] === "number" && agent.stateChangeSeq !== undefined && agent.stateChangeSeq <= saved[3]) ||
-      unchangedTerminal(agent, saved));
+      unchangedTerminal(agent, saved) ||
+      // An unbound terminal can redraw and advance both counters while it is
+      // still showing the same completion. Observed work retires this receipt
+      // in reconciliation before its next completion is displayed.
+      (identifiable(saved) && saved[4] !== undefined && agent.revision !== undefined &&
+        (saved[3] === null || agent.stateChangeSeq !== undefined)));
 }
 
 /** Keep receipts through observation gaps and check task identity on recovery. */
@@ -133,6 +144,13 @@ export function reconcileSeenCompletions(
       seen[paneId] = acknowledged!;
     }
   }
+  // Reconnection can deliver a partial catalog. A pane ID alone can be
+  // reused, so only carry an absent receipt if we can check it on return.
+  for (const [paneId, acknowledged] of Object.entries(current)) {
+    if (Object.hasOwn(next, paneId)) continue;
+    const saved = receipt(acknowledged);
+    if (saved && identifiable(saved)) seen[paneId] = acknowledged;
+  }
   const keys = Object.keys(seen);
   const currentKeys = Object.keys(current);
   if (keys.length === currentKeys.length && keys.every((paneId) => seen[paneId] === current[paneId])) return current;
@@ -178,7 +196,12 @@ export function markCompletionSeen(
   if (agent?.status === "unknown") return current;
   const token = agent ? completionToken(agent) : true;
   if (current[paneId] === token) return current;
-  return { ...current, [paneId]: token };
+  const next = { ...current, [paneId]: token };
+  if (!Object.hasOwn(current, paneId) && Object.keys(next).length > receiptLimit) {
+    const absent = Object.keys(current).find(id => !Object.hasOwn(runtimeStatuses, id));
+    if (absent !== undefined) delete next[absent];
+  }
+  return next;
 }
 
 /**
@@ -252,7 +275,7 @@ export function projectAgentSubmission(
   };
 }
 
-export function parseSeenCompletions(raw: string | null, limit = 512): SeenCompletions {
+export function parseSeenCompletions(raw: string | null, limit = receiptLimit): SeenCompletions {
   if (!raw) return {};
   try {
     const value = JSON.parse(raw) as unknown;
