@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"strings"
 	"time"
 
 	"pairfob/internal/journal"
@@ -35,7 +36,8 @@ func (e *Engine) decorateAgentActivity(ctx context.Context, session runtime.Sess
 		// Herdr's screen rules miss some Codex choice lists and report idle or
 		// done. Lift only those. A status Herdr already calls blocked is left
 		// alone, and a failed read keeps the reported status.
-		if pane.Agent == "codex" && (reported == "idle" || reported == "done") &&
+		if pane.Agent == "codex" && !e.skipRemoteMonitor(*pane) &&
+			(reported == "idle" || reported == "done") &&
 			(pane.AgentStatus == "idle" || pane.AgentStatus == "done") {
 			e.promoteCodexChoice(ctx, session, pane)
 		}
@@ -175,6 +177,9 @@ func (e *Engine) monitorRefreshEvery(state *sessionMonitorState, every, healthy 
 		return healthy
 	}
 	for _, pane := range state.panes {
+		if e.skipRemoteMonitor(pane.pane) {
+			continue
+		}
 		if pane.pane.Activity != nil && (pane.status == "working" || pane.status == "blocked") {
 			return every
 		}
@@ -191,4 +196,19 @@ func (e *Engine) hasEstablishedSession() bool {
 		}
 	}
 	return false
+}
+
+// isRemoteCorePane reports whether pane comes from a linked herdr-core peer.
+// It matches Core machine-qualified workspace IDs (machine:<peer>) paired with
+// a <peer>/ terminal address so local or legacy Herdr workspaces never match.
+func isRemoteCorePane(pane runtime.Pane) bool {
+	machine, ok := strings.CutPrefix(pane.WorkspaceID, "machine:")
+	if !ok || machine == "" || strings.Contains(machine, ":") {
+		return false
+	}
+	return strings.HasPrefix(pane.TerminalID, machine+"/")
+}
+
+func (e *Engine) skipRemoteMonitor(pane runtime.Pane) bool {
+	return e != nil && e.LocalOnlyMonitor && isRemoteCorePane(pane)
 }
