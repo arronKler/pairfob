@@ -58,8 +58,10 @@ func (e *Engine) promoteCodexChoice(ctx context.Context, session runtime.Session
 	}
 	readCtx, cancel := context.WithTimeout(ctx, 750*time.Millisecond)
 	defer cancel()
+	// Use SourceVisible so herdr-core reads the in-memory screen (lines: 0)
+	// instead of invoking stitch, which locks human input and scrolls alt-screen TUIs.
 	view, err := e.RT.Observe(readCtx, session, runtime.PaneReadQuery{
-		PaneID: pane.PaneID, Source: runtime.SourceRecent, Format: runtime.FormatText, Lines: codexDialogLines,
+		PaneID: pane.PaneID, Source: runtime.SourceVisible, Format: runtime.FormatText, Lines: codexDialogLines,
 	})
 	if err != nil {
 		return
