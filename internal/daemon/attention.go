@@ -96,6 +96,9 @@ func (e *Engine) reconcileAttention(session runtime.SessionRef, snapshot runtime
 	}
 	current := make(map[string]runtime.Pane, len(snapshot.Panes))
 	for _, pane := range snapshot.Panes {
+		if e.skipRemoteMonitor(pane) {
+			continue
+		}
 		current[pane.PaneID] = pane
 	}
 
@@ -139,7 +142,7 @@ func (e *Engine) reconcileAttention(session runtime.SessionRef, snapshot runtime
 	}
 
 	for _, pane := range snapshot.Panes {
-		if pane.AgentStatus != "blocked" || open[pane.PaneID] != nil {
+		if e.skipRemoteMonitor(pane) || pane.AgentStatus != "blocked" || open[pane.PaneID] != nil {
 			continue
 		}
 		event := &state.AttentionEvent{

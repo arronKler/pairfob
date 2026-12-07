@@ -171,8 +171,11 @@ type Engine struct {
 	VAPIDSubject   string
 	PushHTTPClient *http.Client
 	PushEnabled    bool
-	Direct         DirectAcceptor
-	Journal        *journal.Reader
+	// LocalOnlyMonitor skips background Codex choice reads and push alerts for
+	// remote herdr-core mesh panes while keeping them in Snapshots.
+	LocalOnlyMonitor bool
+	Direct           DirectAcceptor
+	Journal          *journal.Reader
 
 	pairOpenMu    sync.Mutex
 	mu            sync.Mutex
