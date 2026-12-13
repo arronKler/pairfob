@@ -83,6 +83,7 @@ type Point = {
   bytes?: number;
   ms?: number;
   log?: boolean;
+  logUnlessRecorded?: boolean;
 };
 
 function emit(env: MetricsEnv | undefined, point: Point): void {
@@ -93,18 +94,20 @@ function emit(env: MetricsEnv | undefined, point: Point): void {
   if (result) inc(`${event}.${result}`, point.n ?? 1);
   else if (dim) inc(`${event}.${dim}`, point.n ?? 1);
   const blobs = [event, result, dim, sanitizeLabel(point.extra), sanitizeLabel(buildOf(env ?? {}))];
+  let recorded = false;
   try {
     env?.METRICS?.writeDataPoint({
       indexes: [sanitizeIndex(point.daemonId)],
       blobs,
       doubles: [point.n ?? 1, point.bytes ?? 0, point.ms ?? 0],
     });
+    recorded = !!env?.METRICS;
   } catch {
     // Observability is best effort: never interrupt forwarding or teardown.
     // Count locally without recursively calling the failing sink.
     inc("metrics_write_failed");
   }
-  if (point.log === false || env?.BUILD === "test") return;
+  if (point.log === false || (point.logUnlessRecorded && recorded) || env?.BUILD === "test") return;
   console.log(
     JSON.stringify({
       kind: "pairfob",
@@ -118,7 +121,7 @@ function emit(env: MetricsEnv | undefined, point: Point): void {
 }
 
 export function observeUpgrade(env: MetricsEnv, role: string, daemonId = ""): void {
-  emit(env, { event: "ws_open", dim: role, daemonId });
+  emit(env, { event: "ws_open", dim: role, daemonId, logUnlessRecorded: role === "daemon" });
 }
 
 export function observeEnroll(env: MetricsEnv, result: string, daemonId = ""): void {
@@ -149,7 +152,10 @@ export function observeFwd(env: MetricsEnv, bytes: number, daemonId = ""): void 
 
 export function observeClose(env: MetricsEnv, code: string, kind: string, daemonId = "", ms?: number, wsCode?: number): void {
   const extra = Number.isInteger(wsCode) && wsCode! >= 1000 && wsCode! <= 4999 ? String(wsCode) : "";
-  emit(env, { event: "ws_close", result: code || "unknown", dim: kind, daemonId, ms, extra });
+  const ordinary = kind === "daemon" && (code === "empty" || code === "normal" || code === "closed")
+    && (wsCode === 1000 || wsCode === 1001);
+  emit(env, { event: "ws_close", result: code || "unknown", dim: kind, daemonId, ms, extra,
+    logUnlessRecorded: ordinary });
 }
 
 export const RELAY_FRAME_SAMPLE_INTERVAL = 256;
@@ -200,11 +206,11 @@ export function roomMetrics(env: MetricsEnv, daemonId: string): RoomMetrics {
     frame(role, typ, bytes) {
       if (env.BUILD !== "test") observeRelayFrame(env, role, typ, bytes, daemonId);
     },
-    registered(version) {
+    registered(version, replacing) {
       // Only a verified reconnect credential reaches this hook. The version
       // remains untrusted metadata and must never carry arbitrary peer text.
       const dim = /^v?\d{1,6}\.\d{1,6}\.\d{1,6}$/.test(version) ? version.replace(/^v/, "") : "unknown";
-      emit(env, { event: "daemon_registered", result: "ok", dim, daemonId, log: false });
+      emit(env, { event: "daemon_registered", result: "ok", dim, extra: replacing ? "replaced" : "", daemonId, log: false });
     },
     reject(code, role) {
       observeReject(env, code, role, daemonId);

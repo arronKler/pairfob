@@ -2,7 +2,7 @@ import { DAEMON_ID_RE, MAX_PENDING_HELLO } from "../constants.ts";
 import { applySecurityHeaders, buildOf, errorJson, jsonResponse, noStore, readJSON, unpairedJson } from "../http.ts";
 import type { RoomCore } from "./core.ts";
 import type { Attachment } from "./attachment.ts";
-import { armHello } from "./alarms.ts";
+import { armHello, syncHeapAlarm } from "./alarms.ts";
 
 export interface UpgradeHooks {
   upgrade(att: Attachment, tags: string[], headers: Headers): Response;
@@ -100,13 +100,16 @@ export async function handleRoomFetch(
     await armHello(room, consumed.attachment.created_ms);
     // Cancellation can arrive while the alarm write awaits storage. Accepting
     // that upgrade leaves an orphan whose timeout close can prevent hibernation.
-    signal.throwIfAborted();
+    if (signal.aborted) {
+      await syncHeapAlarm(room);
+      signal.throwIfAborted();
+    }
     const headers = new Headers({ "Sec-WebSocket-Protocol": "pairfob.v2" });
     applySecurityHeaders(headers, build);
     const response = hooks.upgrade(consumed.attachment, consumed.tags, headers);
     // Another handler can settle the shared hello alarm while the first arm
     // awaited storage. The socket is visible now, so arm for it again; this is
-    // a read-only no-op when the row already exists.
+    // a read-only no-op when the deadline is already armed.
     await armHello(room, consumed.attachment.created_ms);
     return response;
   }

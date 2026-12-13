@@ -55,6 +55,7 @@ describe("canceled websocket upgrades", () => {
 
       await expect(pending).rejects.toHaveProperty("name", "AbortError");
       expect(h.sockets).toHaveLength(0);
+      expect(await h.store.getAlarm()).toBeNull();
       h.tick(HELLO_GRACE_MS);
       await h.core.alarm();
       expect(h.store.listAlarms()).toEqual([]);

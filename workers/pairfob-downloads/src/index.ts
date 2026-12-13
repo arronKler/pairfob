@@ -55,17 +55,18 @@ async function latestAPK(env: Env, url: URL): Promise<Response> {
 
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
-    const daemon = await daemonDownload(req, env.ASSETS);
-    if (daemon) return daemon;
-    const desktop = await desktopDownload(req, env.ASSETS);
-    if (desktop) return desktop;
     const url = new URL(req.url);
-    const metadata = url.pathname === MANIFEST || url.pathname === "/android/beta/previous.json"
-      || /^\/android\/beta\/[A-Za-z0-9._-]+\.apk\.provenance\.json$/.test(url.pathname);
-    if (!metadata && !APK.test(url.pathname)) {
+    const path = url.pathname;
+    if (path.startsWith("/daemon/") || path.startsWith("/dl/") || path === "/install.sh") {
+      return daemonDownload(req, env.ASSETS, path);
+    }
+    if (path.startsWith("/desktop/")) return desktopDownload(req, env.ASSETS, path);
+    const metadata = path === MANIFEST || path === "/android/beta/previous.json"
+      || /^\/android\/beta\/[A-Za-z0-9._-]+\.apk\.provenance\.json$/.test(path);
+    if (!metadata && !APK.test(path)) {
       return new Response(null, { status: 404, headers: { "Cache-Control": "no-store" } });
     }
-    if (req.method === "OPTIONS" && url.pathname === MANIFEST) {
+    if (req.method === "OPTIONS" && path === MANIFEST) {
       return new Response(null, {
         status: 204,
         headers: headers(new Response(null), {
@@ -76,11 +77,11 @@ export default {
         }),
       });
     }
-    if (url.pathname === LATEST_APK && (req.method === "GET" || req.method === "HEAD")) {
+    if (path === LATEST_APK && (req.method === "GET" || req.method === "HEAD")) {
       return latestAPK(env, url);
     }
     const res = await env.ASSETS.fetch(req);
-    if (url.pathname === MANIFEST) {
+    if (path === MANIFEST) {
       return new Response(res.body, {
         status: res.status,
         headers: headers(res, {
@@ -90,7 +91,7 @@ export default {
         }),
       });
     }
-    if (APK.test(url.pathname)) {
+    if (APK.test(path)) {
       return new Response(res.body, {
         status: res.status,
         headers: headers(res, res.ok

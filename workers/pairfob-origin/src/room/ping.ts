@@ -1,5 +1,5 @@
 import { HELLO_GRACE_MS, RESUME_MS } from "../constants.ts";
-import { hexToBytes } from "../crypto.ts";
+import { hexToBytes, isZeroRoute } from "../crypto.ts";
 import { Typ, type Frame } from "../envelope.ts";
 import { encodeRaw, reject, sendErr } from "../frames.ts";
 import type { RoomCore } from "./core.ts";
@@ -27,6 +27,11 @@ export function handlePing(room: RoomCore, ws: RoomSocket, frame: Frame): void {
     return;
   }
   ws.send(encodeRaw(Typ.PONG, frame.routeId, frame.payload));
+  if (att?.heartbeat === "probe" && room.daemon === ws && isZeroRoute(frame.routeId) && room.deps.legacyHeartbeat) {
+    room.deps.legacyHeartbeat(true);
+    delete att.heartbeat;
+    room.writeAtt(ws, att);
+  }
   if (att?.role === "phone" && att.kind === "established" && room.daemon) room.deps.activity?.(now);
 }
 

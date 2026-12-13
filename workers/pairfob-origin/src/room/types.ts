@@ -101,7 +101,7 @@ export interface RoomMetrics {
   close(code: string, kind: string, ms?: number, wsCode?: number): void;
   fwd(bytes: number): void;
   frame?(role: string, typ: number, bytes: number): void;
-  registered?(version: string): void;
+  registered?(version: string, replacing?: boolean): void;
   reject(code: string, role: string): void;
   alarmLate(ms: number): void;
 }
@@ -115,4 +115,5 @@ export interface RoomDeps {
   index?: PairIndexClient;
   metrics?: RoomMetrics;
   activity?: (now: number) => void;
+  legacyHeartbeat?: (enabled: boolean) => void;
 }

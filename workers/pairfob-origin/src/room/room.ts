@@ -1,3 +1,4 @@
+import { HEARTBEAT_HEADER } from "../constants.ts";
 import { randomBytes } from "../crypto.ts";
 import type { Env } from "../env.ts";
 import { buildOf } from "../http.ts";
@@ -10,6 +11,21 @@ import { handleRoomFetch } from "./http.ts";
 import { watchUpgradeCancellation } from "./upgrade-cancellation.ts";
 import { onMessage } from "./ws.ts";
 import { RoomActivity } from "./activity.ts";
+
+// A routing hint is expendable. If it cannot be read or written, keep
+// the ordinary room path, including all authentication and timeout checks.
+function heartbeatHint(storage: DurableObjectStorage, enabled?: boolean): boolean {
+  const key = "legacy_daemon_heartbeat";
+  try {
+    if (enabled === undefined) return storage.kv.get(key) === true;
+    if (enabled) storage.kv.put(key, true);
+    else storage.kv.delete(key);
+    return enabled;
+  } catch {
+    console.warn('{"kind":"pairfob","event":"heartbeat_hint_failed"}');
+    return false;
+  }
+}
 
 const closeReasons = new Set([
   "closed", "replaced", "kicked", "daemon_offline", "unpaired", "unbound",
@@ -41,7 +57,12 @@ export class DaemonRoom {
       sockets: () => wrapSockets(self.ctx.getWebSockets(), self.wraps),
       index: env.PAIRING_INDEX ? new NamespaceIndexClient(env.PAIRING_INDEX) : undefined,
       metrics: roomMetrics(env, ctx.id.name || ""),
-      activity: (now) => ctx.waitUntil(activity.touch(now)),
+      activity: (now) => {
+        const pending = activity.touch(now);
+        if (pending) ctx.waitUntil(pending);
+      },
+      legacyHeartbeat: env.LEGACY_DAEMON_HEARTBEAT === "1"
+        ? enabled => heartbeatHint(ctx.storage, enabled) : undefined,
     });
     ctx.blockConcurrencyWhile(async () => {
       this.core.coldStart();
@@ -55,6 +76,10 @@ export class DaemonRoom {
       request,
       {
         upgrade: (att, tags, headers) => {
+          if (att.role === "daemon" && this.core.deps.legacyHeartbeat && heartbeatHint(this.ctx.storage)) {
+            att.heartbeat = "edge";
+            headers.set(HEARTBEAT_HEADER, "1");
+          }
           const pair = new WebSocketPair();
           const client = pair[0];
           const server = pair[1];

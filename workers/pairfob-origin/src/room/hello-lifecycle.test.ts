@@ -22,8 +22,9 @@ describe("pending websocket lifecycle", () => {
     expect((await upgrade(rooms, daemonId, "daemon")).status).toBe(101);
     const h = rooms.harness(daemonId)!;
 
-    expect(h.store.listAlarms()).toHaveLength(1);
-    expect(h.store.listAlarms()[0].kind).toBe("hello_5s");
+    expect(h.store.listAlarms()).toEqual([]);
+    expect(await h.store.getAlarm()).toBe(h.clock.t + HELLO_GRACE_MS);
+    expect(h.store.stats.setAlarm).toBe(1);
 
     h.tick(HELLO_GRACE_MS);
     await h.core.alarm();
@@ -46,8 +47,7 @@ describe("pending websocket lifecycle", () => {
     expect(h.sockets[0].closed).toBe(true);
     expect(h.sockets[1].closed).toBe(false);
     const rearmed = secondAt + HELLO_GRACE_MS;
-    expect(h.store.listAlarms()).toHaveLength(1);
-    expect(h.store.listAlarms()[0].at).toBe(rearmed);
+    expect(h.store.listAlarms()).toEqual([]);
     expect(await h.store.getAlarm()).toBe(rearmed);
 
     h.tick(HELLO_GRACE_MS);
@@ -65,7 +65,7 @@ describe("pending websocket lifecycle", () => {
     h.tick(4_000);
     const helloAt = h.clock.t;
     await onMessage(h.core, h.sockets[0], encodeJSON(Typ.HELLO_CLIENT, ZERO_ROUTE, { v: 2, protocol: 2 }));
-    expect(h.store.listAlarms()[0].at).toBe(helloAt + HELLO_GRACE_MS);
+    expect(h.store.listAlarms()).toEqual([]);
     expect(await h.store.getAlarm()).toBe(helloAt + HELLO_GRACE_MS);
 
     h.tick(HELLO_GRACE_MS - 1_000);
@@ -145,8 +145,7 @@ describe("pending websocket lifecycle", () => {
       reconnect_token: daemon.token,
     }));
 
-    expect(h.store.listAlarms()).toHaveLength(1);
-    expect(h.store.listAlarms()[0].at).toBe(deadline);
+    expect(h.store.listAlarms()).toEqual([]);
     expect(await h.store.getAlarm()).toBe(deadline);
 
     h.tick(HELLO_GRACE_MS);
@@ -172,8 +171,7 @@ describe("pending websocket lifecycle", () => {
     const attachedAt = h.clock.t;
     await onMessage(h.core, phone, encodeJSON(Typ.SESSION_ATTACH, ZERO_ROUTE, { v: 2, daemon_id: daemonId }));
 
-    expect(h.store.listAlarms()).toHaveLength(1);
-    expect(h.store.listAlarms()[0].kind).toBe("resume_15s");
+    expect(h.store.listAlarms()).toEqual([]);
     expect(await h.store.getAlarm()).toBe(attachedAt + RESUME_MS);
   });
 

@@ -182,3 +182,19 @@ test("the /pair-scoped download route also never serves the app shell", async ()
   expect(res.status).toBe(404);
   expect(await res.text()).not.toContain("shell");
 });
+
+test("non-product probes return a protected 404 without consulting static assets", async () => {
+  let reads = 0;
+  const env = testEnv({ assets: { fetch: async () => { reads++; return new Response("asset"); } } });
+  for (const path of ["/.env", "/.env.local", "/.git/config", "/wp-content/index.php", "/admin.PHP", "/node_modules/pkg"]) {
+    const res = await handleFetch(new Request("https://pairfob.com" + path), env);
+    expect(res.status).toBe(404);
+    expect(res.headers.get("X-Content-Type-Options")).toBe("nosniff");
+    expect(res.headers.get("Cache-Control")).toBe("no-store");
+  }
+  expect(reads).toBe(0);
+  for (const path of ["/.well-known/assetlinks.json", "/doc/config", "/assets/wp-content.js"]) {
+    expect((await handleFetch(new Request("https://pairfob.com" + path), env)).status).toBe(200);
+  }
+  expect(reads).toBe(3);
+});

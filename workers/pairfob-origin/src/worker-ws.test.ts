@@ -26,7 +26,7 @@ function seededEnv() {
     quota_released_at: null,
   });
   const rooms = new FakeRoomNamespace((name) => makeRoom(name));
-  return { env: testEnv({ d1, rooms }), rooms };
+  return { env: testEnv({ d1, rooms }), rooms, d1 };
 }
 
 function upgradeReq(role: "client" | "daemon", ip: string, extraQuery = ""): Request {
@@ -73,6 +73,16 @@ describe("worker /v2/ws", () => {
     const env = testEnv();
     const res = await handleFetch(new Request("https://pairfob.com/v1/ws?role=client"), env);
     expect(res.status).toBe(426);
+  });
+
+  test("checks revocation again before both roles upgrade without caching live rows", async () => {
+    const { env, rooms, d1 } = seededEnv();
+    expect((await handleFetch(upgradeReq("daemon", IP_A), env)).status).toBe(101);
+    d1.daemons.get(DAEMON_ID)!.kicked_at = 0;
+    for (const role of ["client", "daemon"] as const) {
+      expect((await handleFetch(upgradeReq(role, IP_A), env)).status).toBe(400);
+    }
+    expect(rooms.fetchLog).toHaveLength(1);
   });
 
   test("unknown daemon ids are rejected before a Room is activated", async () => {

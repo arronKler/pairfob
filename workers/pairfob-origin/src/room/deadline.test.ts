@@ -31,7 +31,7 @@ describe("pending session deadline boundaries", () => {
       if (offset < 0) {
         expect(phone.closed).toBe(false);
         expect(h.core.countKinds().resume).toBe(1);
-        expect(h.store.listAlarms()).toHaveLength(1);
+        expect(h.store.listAlarms()).toEqual([]);
         expect(await h.store.getAlarm()).toBe(h.clock.t + 1);
         // The remaining alarm must close the same pending session exactly on time.
         h.tick(1);

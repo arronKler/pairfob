@@ -16,6 +16,8 @@ export const DELETE_DAEMON_SQL = "DELETE FROM daemons WHERE daemon_id = ?";
 
 export const SELECT_GRANT_BY_ID_SQL = "SELECT * FROM grants WHERE grant_id = ?";
 
+export const LIVE_DAEMON_SQL = "SELECT 1 AS live FROM daemons WHERE daemon_id = ? AND kicked_at IS NULL";
+
 export const SELECT_DAEMON_SQL = "SELECT * FROM daemons WHERE daemon_id = ?";
 
 export const LIST_LIVE_DAEMON_IDS_SQL = "SELECT daemon_id FROM daemons WHERE kicked_at IS NULL LIMIT ?";
@@ -61,6 +63,12 @@ export interface DaemonRow {
 
 export async function getGrantById(db: D1Database, grantId: string): Promise<GrantRow | null> {
   return db.prepare(SELECT_GRANT_BY_ID_SQL).bind(grantId).first<GrantRow>();
+}
+
+/** Recheck revocation on every upgrade without returning identity and conversion metadata. */
+export async function isLiveDaemon(db: D1Database, daemonId: string): Promise<boolean> {
+  const row = await db.prepare(LIVE_DAEMON_SQL).bind(daemonId).first<{ live: number }>();
+  return row?.live === 1;
 }
 
 export async function getDaemon(db: D1Database, daemonId: string): Promise<DaemonRow | null> {

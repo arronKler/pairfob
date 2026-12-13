@@ -228,13 +228,16 @@ Use Cloudflare GraphQL invocation and periodic Durable Object metrics, together
 with the Analytics Engine counters. Production disables persisted invocation
 logs: every hibernating message would otherwise write one log event. Custom
 application logs, errors and uncaught exceptions remain enabled at 100%.
+[Routine daemon events](../workers/pairfob-origin/docs/observability.md#server-events)
+skip duplicate console writes when the Analytics Engine call succeeds.
 Close reasons passed to application metrics remain allowlisted; arbitrary
 peer text is `other`. `ws_close` records the numeric WebSocket code in `blob4`
 and connection lifetime in `double3`, without retaining peer text or URLs.
 
 `relay_frame` independently samples one in 256 incoming envelopes. Its `blob2`
 separates authenticated `daemon` / established `phone` from `pending_daemon` /
-`pending_phone`; `blob3` is `PING`, `PONG`, `FWD` or `control`. `double1` and
+`pending_phone`. The [legacy daemon bridge](../workers/pairfob-origin/docs/observability.md#legacy-daemon-heartbeat-cost)
+reports PINGs answered outside the DO as `edge_daemon`. `blob3` is `PING`, `PONG`, `FWD` or `control`. `double1` and
 `double2` already contain the inverse-probability weight (256): multiply them
 by Analytics Engine's `_sample_interval` when aggregating. These are estimates,
 not exact counts, and no FWD plaintext or keys enter telemetry. Independent

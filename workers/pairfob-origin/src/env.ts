@@ -7,6 +7,7 @@ export interface Env {
   OPERATOR_TOKEN: string;
   IP_HASH_PEPPER: string;
   BUILD?: string;
+  LEGACY_DAEMON_HEARTBEAT?: string;
   P2P_OPEN?: string;
   INTENT_PAD_MS?: string;
   /** Comma-separated exact app origins (for example `https://localhost`). */

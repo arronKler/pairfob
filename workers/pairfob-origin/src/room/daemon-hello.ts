@@ -3,7 +3,7 @@ import { isZeroRoute, timingSafeEqual } from "../crypto.ts";
 import { Typ, type Frame } from "../envelope.ts";
 import { parseJSONObject, reject, sendErr, sendJSON } from "../frames.ts";
 import { sha256Hex } from "../crypto.ts";
-import { settleHello } from "./alarms.ts";
+import { syncHeapAlarm } from "./alarms.ts";
 import type { RoomCore } from "./core.ts";
 import { newAttachment } from "./attachment.ts";
 import type { RoomSocket } from "./types.ts";
@@ -62,15 +62,25 @@ export async function handleDaemonHello(room: RoomCore, ws: RoomSocket, frame: F
     return;
   }
 
-  if (room.daemon && room.daemon !== ws) {
+  const previous = room.daemon === ws ? null : room.daemon;
+  if (previous) {
     room.notifyReplaced();
-    room.daemon.close(1000, "replaced");
+    previous.close(1000, "replaced");
   }
 
   room.daemon = ws;
   const next = newAttachment("daemon", room.now(), { hello_at_ms: room.now() });
+  // Several releases hard-coded 0.1.0, including some using protocol
+  // pings. Require a real application heartbeat before routing at the edge.
+  if (room.deps.legacyHeartbeat) {
+    if (req.version === "0.1.0") {
+      if (att.heartbeat !== "edge") next.heartbeat = "probe";
+    } else if (att.heartbeat === "edge") {
+      room.deps.legacyHeartbeat(false);
+    }
+  }
   room.writeAtt(ws, next);
-  room.deps.metrics?.registered?.(typeof req.version === "string" ? req.version : "");
+  room.deps.metrics?.registered?.(typeof req.version === "string" ? req.version : "", previous !== null);
   sendJSON(ws, Typ.HELLO_DAEMON, frame.routeId, {
     v: PROTOCOL,
     op: "RegisterDaemon",
@@ -79,5 +89,5 @@ export async function handleDaemonHello(room: RoomCore, ws: RoomSocket, frame: F
     reconnect_token: token,
     relay_time: Math.floor(room.now() / 1000),
   });
-  await settleHello(room);
+  await syncHeapAlarm(room);
 }

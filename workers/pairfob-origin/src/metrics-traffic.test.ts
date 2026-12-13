@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { Typ } from "./envelope.ts";
-import { observeClose, observeRelayFrame, RELAY_FRAME_SAMPLE_INTERVAL, roomMetrics } from "./metrics.ts";
+import { observeUpgrade, observeClose, observeRelayFrame, RELAY_FRAME_SAMPLE_INTERVAL, roomMetrics } from "./metrics.ts";
 import { FakeMetrics } from "./testutil/make-room.ts";
 import { makeRoom } from "./testutil/make-room.ts";
 import { encodeRaw } from "./frames.ts";
@@ -53,12 +53,33 @@ describe("bounded relay traffic observability", () => {
     expect(sink.points[0]).toMatchObject({ blobs: ["ws_close", "other", "daemon", "1006", "test"], doubles: [1, 0, 12_000] });
   });
 
+  test("routine daemon logs fall back to console if the durable sink is missing or fails", () => {
+    const sink = new FakeMetrics();
+    const env = { METRICS: sink };
+    const logs: string[] = [];
+    const original = console.log;
+    console.log = line => { logs.push(JSON.parse(line).event); };
+    try {
+      observeUpgrade(env, "daemon");
+      observeClose(env, "empty", "daemon", "", 15000, 1000);
+      expect(logs).toEqual([]);
+      expect(sink.points.map(p => p.blobs?.[0])).toEqual(["ws_open", "ws_close"]);
+      observeUpgrade(env, "client");
+      observeClose(env, "other", "daemon", "", 100, 1006);
+      observeClose(env, "replaced", "daemon", "", 100, 1000);
+      observeUpgrade({}, "daemon");
+      observeClose({ METRICS: { writeDataPoint() { throw Error("offline"); } } }, "empty", "daemon", "", 2, 1000);
+      expect(logs).toEqual(["ws_open", "ws_close", "ws_close", "ws_open", "ws_close"]);
+    } finally { console.log = original; }
+  });
+
   test("registered version metadata accepts only bounded release versions", () => {
     const sink = new FakeMetrics();
     const metrics = roomMetrics({ BUILD: "test", METRICS: sink }, "");
-    metrics.registered?.("v1.4.17");
+    metrics.registered?.("v1.4.17", true);
     metrics.registered?.("rt_" + "ab".repeat(16));
     metrics.registered?.("1.4.17\nprivate data");
+    expect(sink.points.map(point => point.blobs?.[3])).toEqual(["replaced", "", ""]);
     expect(sink.points.map(point => point.blobs?.[2])).toEqual(["1.4.17", "unknown", "unknown"]);
     expect(JSON.stringify(sink.points)).not.toContain("rt_");
   });

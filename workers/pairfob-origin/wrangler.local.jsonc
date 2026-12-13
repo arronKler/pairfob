@@ -8,6 +8,7 @@
   "vars": {
     "BUILD": "local",
     "P2P_OPEN": "1",
+    "LEGACY_DAEMON_HEARTBEAT": "1",
     "APP_ORIGINS": "https://localhost",
     "ALLOW_HTTP_APP_ORIGINS": "1"
   },

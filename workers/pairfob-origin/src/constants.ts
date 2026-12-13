@@ -1,5 +1,7 @@
 export const PROTOCOL = 2;
 export const SUBPROTOCOL = "pairfob.v2";
+// Private 101 response hint. No client request header selects this path.
+export const HEARTBEAT_HEADER = "X-Pairfob-Legacy-Heartbeat";
 export const BUILD_DEFAULT = "dev";
 
 export const GRANT_ID_RE = /^g_[0-9a-f]{16}$/;

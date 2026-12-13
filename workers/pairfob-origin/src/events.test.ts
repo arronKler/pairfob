@@ -101,3 +101,19 @@ describe("document pageviews", () => {
     expect(metrics.points.some((p) => p.blobs?.[0] === "page" && p.blobs?.[2] === "pair")).toBe(true);
   });
 });
+
+test("only docs HTML produces pageviews and every docs response keeps the site policy", async () => {
+  const metrics = new FakeMetrics();
+  for (const [path, type] of [
+    ["/doc/intro", "text/html; charset=utf-8"],
+    ["/doc/assets/app.DtmcKI64.js", "text/javascript"],
+    ["/doc/assets/style.xOCtkl4b.css", "text/css"],
+    ["/doc/hashmap.json", "application/json"],
+  ]) {
+    const assets = { fetch: async () => new Response("x", { headers: { "Content-Type": type } }) };
+    const res = await handleFetch(new Request("https://pairfob.com" + path), testEnv({ metrics, assets }));
+    expect(res.headers.get("Content-Security-Policy")).toContain("script-src 'self'");
+    expect(res.headers.get("Content-Security-Policy")).not.toContain("wasm-unsafe-eval");
+  }
+  expect(metrics.points.map(p => p.blobs?.[2])).toEqual(["docs"]);
+});
