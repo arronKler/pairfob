@@ -1,10 +1,10 @@
 import { PREVIEW_HEADERS, PREVIEW_PATH } from "./preview-policy";
 import { handleAdmin } from "./admin.ts";
 import { appCorsHeaders, appPreflight, hasAppOrigin, isAllowedClientOrigin, withCors } from "./app-origin.ts";
-import { CSP, CSP_SITE, DAEMON_ID_RE, PROTOCOL, SUBPROTOCOL } from "./constants.ts";
+import { CSP_PAIR, CSP_SITE, DAEMON_ID_RE, PROTOCOL, SUBPROTOCOL } from "./constants.ts";
 import { handleEnroll } from "./enroll.ts";
 import { handleEvents, observeDocument } from "./events.ts";
-import { getDaemon } from "./d1.ts";
+import { isLiveDaemon } from "./d1.ts";
 import type { Env } from "./env.ts";
 import {
   applySecurityHeaders,
@@ -20,11 +20,53 @@ import {
   withSecurity,
 } from "./http.ts";
 import { allowSessionIP } from "./limits.ts";
-import { observeError, observeUpgrade } from "./metrics.ts";
+import { daemonUpgrade } from "./daemon-heartbeat.ts";
+import { Typ } from "./envelope.ts";
+import { observeError, observeRelayFrame, observeUpgrade } from "./metrics.ts";
 import { handlePairIntent } from "./pair-intent.ts";
 import { handleRekey } from "./rekey.ts";
 
 const PLACEHOLDER = `<!doctype html><meta charset="utf-8"><title>Pairfob</title><h1>Pairfob</h1><p>Hosted origin. Production packs pwa/dist into the Worker's assets.</p>`;
+
+type IceServerConfig = { urls: string | string[]; username?: string; credential?: string };
+
+function parseIceServersEnv(raw: string | undefined): IceServerConfig[] | undefined {
+  if (!raw || !raw.trim()) return undefined;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return undefined;
+  }
+  if (!Array.isArray(parsed) || parsed.length === 0) return undefined;
+  const out: IceServerConfig[] = [];
+  for (const item of parsed) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) return undefined;
+    const record = item as Record<string, unknown>;
+    let urls: string | string[];
+    if (typeof record.urls === "string") {
+      const trimmed = record.urls.trim();
+      if (!trimmed) return undefined;
+      urls = trimmed;
+    } else if (Array.isArray(record.urls) && record.urls.length > 0) {
+      const list: string[] = [];
+      for (const u of record.urls) {
+        if (typeof u !== "string" || !u.trim()) return undefined;
+        list.push(u.trim());
+      }
+      urls = list;
+    } else {
+      return undefined;
+    }
+    if (record.username !== undefined && typeof record.username !== "string") return undefined;
+    if (record.credential !== undefined && typeof record.credential !== "string") return undefined;
+    const entry: IceServerConfig = { urls };
+    if (record.username !== undefined) entry.username = record.username;
+    if (record.credential !== undefined) entry.credential = record.credential;
+    out.push(entry);
+  }
+  return out;
+}
 
 /** Public paths the native shell reads cross-origin. */
 const APP_CORS_PATHS = new Set([
@@ -63,8 +105,14 @@ export async function handleFetch(req: Request, env: Env): Promise<Response> {
   }
 
   if (path === "/api/config" && req.method === "GET") {
-    return jsonResponse(build, 200, { protocol: PROTOCOL, build, p2p: env.P2P_OPEN === "1" },
-      { ...noStore(), ...appCorsHeaders(req, env) });
+    const iceServers = parseIceServersEnv(env.ICE_SERVERS);
+    const body: { protocol: number; build: string; p2p: boolean; ice_servers?: IceServerConfig[] } = {
+      protocol: PROTOCOL,
+      build,
+      p2p: env.P2P_OPEN === "1",
+    };
+    if (iceServers) body.ice_servers = iceServers;
+    return jsonResponse(build, 200, body, { ...noStore(), ...appCorsHeaders(req, env) });
   }
 
   if (path === "/v2/enroll") return handleEnroll(req, env);
@@ -73,10 +121,12 @@ export async function handleFetch(req: Request, env: Env): Promise<Response> {
   if (path === "/v2/events") return handleEvents(req, env);
   if (path === "/v2/grants") return errorJson(build, 404, "unbound", noStore());
 
-  const admin = await handleAdmin(req, env);
-  if (admin) return admin;
+  if (path === "/v2/ws") return routeWs(req, env, url, build);
 
-  if (path === "/v2/ws") return routeWs(req, env);
+  if (path.startsWith("/v2/admin/")) {
+    const admin = await handleAdmin(req, env);
+    if (admin) return admin;
+  }
 
   // A live download stream is produced by the app's service worker from P2P
   // bytes. If the request reaches the origin the worker is not controlling the
@@ -85,7 +135,15 @@ export async function handleFetch(req: Request, env: Env): Promise<Response> {
     return new Response("download stream unavailable", { status: 404, headers: noStore() });
   }
 
-  const response = await staticOrPlaceholder(req, env, build);
+  // Neither the public pack nor the self-hosted relay serves repository
+  // metadata, server configuration or PHP. Avoid an Assets lookup for probes.
+  if (/^\/(?:\.(?:env|git|svn|aws|ssh|vscode|idea)(?:[./]|$)|node_modules\/|wp-(?:admin|content|includes)\/|cgi-bin\/)|\.php(?:\/|$)/i.test(path)) {
+    const headers = new Headers(noStore());
+    applySecurityHeaders(headers, build);
+    return new Response(null, { status: 404, headers });
+  }
+
+  const response = await staticOrPlaceholder(req, env, url, build);
   if (APP_CORS_ASSETS.has(path)) return withCors(response, appCorsHeaders(req, env));
   return response;
 }
@@ -123,10 +181,7 @@ function movedTo(location: string): Response {
   });
 }
 
-async function routeWs(req: Request, env: Env): Promise<Response> {
-  const build = buildOf(env);
-  const url = new URL(req.url);
-
+async function routeWs(req: Request, env: Env, url: URL, build: string): Promise<Response> {
   if (url.searchParams.has("pair_loc")) {
     observeError(env, "unpaired");
     return unpairedJson(build, noStore());
@@ -156,8 +211,7 @@ async function routeWs(req: Request, env: Env): Promise<Response> {
     return errorJson(build, 403, "forbidden", noStore());
   }
 
-  const daemon = await getDaemon(env.DB, daemonId);
-  if (!daemon || daemon.kicked_at != null) {
+  if (!await isLiveDaemon(env.DB, daemonId)) {
     return errorJson(build, 400, "bad_token", noStore());
   }
 
@@ -178,6 +232,9 @@ async function routeWs(req: Request, env: Env): Promise<Response> {
   const res = await stub.fetch(req);
   if (res.status === 101) {
     observeUpgrade(env, role, daemonId);
+    if (role === "daemon") {
+      return daemonUpgrade(res, req.signal, bytes => observeRelayFrame(env, "edge_daemon", Typ.PING, bytes, daemonId));
+    }
     return res;
   }
   return withSecurity(build, res);
@@ -211,9 +268,8 @@ async function localizeManifest(req: Request, res: Response): Promise<Response> 
   return new Response(JSON.stringify(data), { status: 200, headers });
 }
 
-async function staticOrPlaceholder(req: Request, env: Env, build: string): Promise<Response> {
+async function staticOrPlaceholder(req: Request, env: Env, url: URL, build: string): Promise<Response> {
   if (env.ASSETS) {
-    const url = new URL(req.url);
     let assetReq = req;
     if (url.pathname === PREVIEW_PATH) {
       assetReq = new Request(new URL("/preview-runner.asset", url.origin), req);
@@ -229,9 +285,10 @@ async function staticOrPlaceholder(req: Request, env: Env, build: string): Promi
       assetReq = new Request(new URL("/zh-shell.asset", url.origin), req);
     }
     const res = await followDocAsset(env.ASSETS, req, url, await env.ASSETS.fetch(assetReq));
-    observeDocument(env, req.method, url.pathname, res.status);
     const localized = url.pathname === "/manifest.webmanifest" ? await localizeManifest(req, res) : res;
-    return withSecurity(build, localized, staticAssetHeaders(url.pathname, localized.ok, localized.headers.get("Content-Type")));
+    const type = localized.headers.get("Content-Type");
+    observeDocument(env, req.method, url.pathname, res.status, type);
+    return withSecurity(build, localized, staticAssetHeaders(url.pathname, localized.ok, type));
   }
   const headers = new Headers({ "Content-Type": "text/html; charset=utf-8" });
   applySecurityHeaders(headers, build);
@@ -287,7 +344,11 @@ function staticAssetHeaders(path: string, ok: boolean, contentType: string | nul
   if (path === PREVIEW_PATH) return PREVIEW_HEADERS;
   if (isPairAppPath(path)) {
     // qr-scanner's fallback decoder starts a blob Worker in this document.
-    return { "Content-Security-Policy": CSP.replace("worker-src 'self';", "worker-src 'self' blob:;"), "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store, no-transform" };
+    return {
+      "Content-Type": "text/html; charset=utf-8",
+      "Cache-Control": "no-store, no-transform",
+      "Content-Security-Policy": CSP_PAIR,
+    };
   }
   if (isDemoAppPath(path)) {
     return { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store, no-transform" };
@@ -298,6 +359,12 @@ function staticAssetHeaders(path: string, ok: boolean, contentType: string | nul
     && contentType && !contentType.toLowerCase().includes("text/html")) {
     return { "Cache-Control": "public, max-age=31536000, immutable" };
   }
+  // Reusing the stable icon URLs for an hour avoids a conditional request
+  // on every visit. Leave release channels, the manifest and sw.js alone.
+  if (/^\/(?:icon\.svg|icon-(?:maskable-)?(?:192|512)\.png|apple-touch-icon\.png)$/.test(path)
+    && contentType?.toLowerCase().startsWith("image/")) {
+    return { "Cache-Control": "public, max-age=3600, must-revalidate" };
+  }
   // Marketing and docs have no Wasm; `/pair` keeps the PWA-specific policy above.
   if (isMarketingDocument(path) || isDocPath(path)) {
     const headers: Record<string, string> = { "Content-Security-Policy": CSP_SITE };
@@ -306,6 +373,9 @@ function staticAssetHeaders(path: string, ok: boolean, contentType: string | nul
       // Keep Cloudflare Web Analytics from injecting a third-party beacon that
       // conflicts with Pairfob's self-only CSP and no-telemetry contract.
       headers["Cache-Control"] = "public, max-age=0, must-revalidate, no-transform";
+    } else if (contentType && /^\/doc\/assets\/(?:chunks\/)?(?:[@A-Za-z0-9_.-]+\.[A-Za-z0-9_-]{8}(?:\.lean)?\.(?:css|js|woff2)|inline-[A-Za-z0-9_-]{10}\.js)$/.test(path)) {
+      // VitePress names both normal and lean chunks with their build hash.
+      headers["Cache-Control"] = "public, max-age=31536000, immutable";
     }
     return headers;
   }

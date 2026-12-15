@@ -67,6 +67,8 @@ export function SettingsContent({ withBack }: { withBack: boolean }) {
     p2pEnabled: connection.p2pEnabled,
     networkMode: connection.networkMode,
     lastP2PAttempt: connection.lastP2PAttempt,
+    lastP2PFailure: connection.lastP2PFailure,
+    lastP2PCandidates: connection.lastP2PCandidates,
   };
   const currentDaemonId = computers.credential?.daemonId ?? null;
   const link = linkState(status, network, connected);

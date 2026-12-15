@@ -96,3 +96,30 @@ describe("ticket alarm batches", () => {
     }
   });
 });
+
+test("a consumed ticket cannot cause a wakeup and other tickets still expire", async () => {
+  const h = makeRoom();
+  const first = "11".repeat(16);
+  const other = "22".repeat(16);
+  ticket(h, first, h.clock.t + TICKET_MS);
+  ticket(h, other, h.clock.t + TICKET_MS + 1);
+  const params = new URLSearchParams({ pair_ticket: first });
+  expect(h.core.consumeUpgrade(params, "client").ok).toBe(true);
+  expect(h.core.consumeUpgrade(params, "client").ok).toBe(false);
+  expect(h.store.listAlarms().map(row => row.ref)).toEqual([other]);
+  h.tick(TICKET_MS + 1);
+  await h.core.alarm();
+  expect(h.store.listAlarms()).toEqual([]);
+  expect(h.store.consumeTicket(other, h.clock.t - 1)).toBeNull();
+});
+
+test("replacing a daemon retires its pairing TTL but leaves issued tickets alone", async () => {
+  const h = makeRoom();
+  const deadline = h.clock.t + 180_000;
+  h.store.putSlot({ pair_loc: "ABCDEF", pair_ref: PAIR_REF, deadline });
+  h.store.upsertAlarm("pair_ttl", PAIR_REF, deadline);
+  ticket(h, "other", h.clock.t + TICKET_MS);
+  h.core.notifyReplaced();
+  expect(h.store.loadSlot()).toBeNull();
+  expect(h.store.listAlarms().map(row => row.ref)).toEqual(["other"]);
+});

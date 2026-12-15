@@ -6,6 +6,7 @@ export interface Attachment {
   v: 2;
   /** Local lifecycle state; survives hibernation and never enters protocol frames. */
   retired?: boolean;
+  heartbeat?: "probe" | "edge";
   role: SocketRole;
   mode: SocketMode;
   route_id: string;
@@ -45,6 +46,7 @@ export function readAttachment(raw: unknown): Attachment | null {
   return {
     v: 2,
     ...(o.retired === true ? { retired: true } : {}),
+    ...(o.heartbeat === "probe" || o.heartbeat === "edge" ? { heartbeat: o.heartbeat } : {}),
     role: o.role,
     mode: o.mode,
     route_id: typeof o.route_id === "string" ? o.route_id : "",

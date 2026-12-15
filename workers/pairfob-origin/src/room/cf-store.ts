@@ -11,6 +11,9 @@ interface SqlExec {
 export class CfStore implements RoomStore {
   readonly stats: StoreStats = { sql: 0, getAlarm: 0, setAlarm: 0, deleteAlarm: 0 };
   private schemed = false;
+  // One store owns the room's SQL queue. Invalidate before every mutation,
+  // including partial failures. Socket deadlines are always evaluated live.
+  private earliest: number | null | undefined;
 
   constructor(
     private readonly storage: DurableObjectStorage,
@@ -61,7 +64,14 @@ export class CfStore implements RoomStore {
 
   ensureSchema(): void {
     if (this.schemed) return;
-    for (const stmt of ROOM_DDL) this.exec(stmt);
+    // Version 1 predated the alarm indexes. Mark the complete schema only
+    // after installing both, then avoid replaying DDL on each wake.
+    this.exec(ROOM_DDL[0]);
+    const ready = this.exec("SELECT id FROM _sql_schema_migrations WHERE id = 2").toArray();
+    if (!ready.length) {
+      for (const stmt of ROOM_DDL.slice(1)) this.exec(stmt);
+      this.exec("INSERT INTO _sql_schema_migrations (id, applied_at) VALUES (2, ?)", this.now());
+    }
     this.schemed = true;
   }
 
@@ -155,6 +165,7 @@ export class CfStore implements RoomStore {
   }
 
   upsertAlarm(kind: AlarmKind, ref: string, at: number): void {
+    this.earliest = undefined;
     this.ensureSchema();
     const rows = this.exec<{ id: number; at: number }>(
       "SELECT id, at FROM alarms WHERE kind = ? AND ref = ? LIMIT 2", kind, ref,
@@ -170,11 +181,13 @@ export class CfStore implements RoomStore {
   }
 
   deleteAlarmsByKindRef(kind: AlarmKind, ref: string): void {
+    this.earliest = undefined;
     this.ensureSchema();
     this.exec("DELETE FROM alarms WHERE kind = ? AND ref = ?", kind, ref);
   }
 
   deleteAlarmRows(rows: AlarmRow[]): void {
+    this.earliest = undefined;
     this.ensureSchema();
     // SQLite may reuse a deleted rowid while harvestDue awaits the pairing
     // lock. Delete only the original snapshot, never a refreshed task.
@@ -188,10 +201,12 @@ export class CfStore implements RoomStore {
   }
 
   minAlarmAt(): number | null {
+    if (this.earliest !== undefined) return this.earliest;
     this.ensureSchema();
     const rows = this.exec<{ m: number | null }>("SELECT MIN(at) AS m FROM alarms").toArray();
     const m = rows[0]?.m;
-    return m == null ? null : m;
+    this.earliest = m ?? null;
+    return this.earliest;
   }
 
   dueAlarms(now: number): AlarmRow[] {

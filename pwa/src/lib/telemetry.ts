@@ -23,6 +23,9 @@ const ALLOWED = new Set<string>(PWA_EVENTS);
 const TOKEN_RE = /^[a-z][a-z0-9_]{0,47}$/;
 const SECRET_PREFIX = /^(jg_|rt_|it_|d_|g_)/;
 const MAX_BATCH = 8;
+// Anchor the timer to the first event. A busy session cannot postpone a
+// send indefinitely, and a boot/resume/P2P burst can share one POST.
+const BATCH_WINDOW_MS = 3000;
 
 function tokenField(value: string | undefined): string | undefined {
   if (!value || !TOKEN_RE.test(value) || SECRET_PREFIX.test(value)) return undefined;
@@ -98,14 +101,14 @@ function schedule(): void {
   timer = setTimeout(() => {
     timer = null;
     flushTelemetry();
-  }, 800);
+  }, BATCH_WINDOW_MS);
 }
 
 export function track(name: string, fields?: { result?: string; extra?: string }): void {
   const event = sanitizeBeaconEvent(name, fields);
   if (!event) return;
   queue.push(event);
-  if (queue.length >= MAX_BATCH) flushTelemetry();
+  if (queue.length >= MAX_BATCH || (typeof document !== "undefined" && document.visibilityState === "hidden")) flushTelemetry();
   else schedule();
 }
 
@@ -114,3 +117,5 @@ if (typeof document !== "undefined") {
     if (document.visibilityState === "hidden") flushTelemetry();
   });
 }
+
+if (typeof window !== "undefined") window.addEventListener("pagehide", flushTelemetry);

@@ -2,6 +2,7 @@
 import { applyD1Migrations, env, SELF } from "cloudflare:test";
 import { beforeAll, expect, inject, it } from "vitest";
 import { decode, Typ } from "../../src/envelope.ts";
+import { RECORD_ACTIVITY_SQL, conversionStats } from "../../src/conversion.ts";
 import { ZERO_ROUTE } from "../../src/crypto.ts";
 import { encodeJSON } from "../../src/frames.ts";
 
@@ -76,3 +77,29 @@ it("real DO activity writes the migrated D1 row and admin counts without countin
     daemon.close(1000);
   }
 }, 15_000);
+
+it("keeps activity checkpoints at one written D1 row and preserves funnel totals", async () => {
+  const now = Date.now();
+  const id = "d_" + crypto.randomUUID().replaceAll("-", "").slice(0, 20);
+  await env.DB.prepare("INSERT INTO daemons(daemon_id,grant_id,created_at) VALUES(?,?,?)")
+    .bind(id, "g_" + "ab".repeat(8), now).run();
+  const write = (at: number) => env.DB.prepare(RECORD_ACTIVITY_SQL).bind(at, at, at, at, id).run();
+  const initial = await write(now);
+  expect(initial.meta.changes).toBe(1);
+  expect(initial.meta.rows_written).toBe(1);
+  const before = await conversionStats(env.DB, now);
+  // Reproduce the pre-0008 write cost against the same local D1 table.
+  await env.DB.exec("CREATE INDEX daemons_last_active ON daemons(last_active_at)");
+  try {
+    const indexed = await write(now + 1);
+    expect(indexed.meta.rows_written).toBe(2);
+    expect(await conversionStats(env.DB, now)).toEqual(before);
+  } finally {
+    await env.DB.exec("DROP INDEX daemons_last_active");
+  }
+  const updated = await write(now + 2);
+  expect(updated.meta.rows_written).toBe(1);
+  expect(await env.DB.prepare("SELECT first_session_at, last_active_at FROM daemons WHERE daemon_id=?").bind(id).first())
+    .toEqual({ first_session_at: now, last_active_at: now + 2 });
+  expect(await conversionStats(env.DB, now)).toEqual(before);
+});

@@ -2,7 +2,7 @@ import { DAEMON_ID_RE, HELLO_GRACE_MS, MAX_ESTABLISHED, MAX_RESUME, PROTOCOL } f
 import { isZeroRoute, newRouteId, routeHex } from "../crypto.ts";
 import { encode, Typ, type Frame } from "../envelope.ts";
 import { parseJSONObject, reject, sendErr, sendJSON } from "../frames.ts";
-import { armHello, armResume, clearKindRef, settleHello } from "./alarms.ts";
+import { armHello, syncHeapAlarm } from "./alarms.ts";
 import type { RoomCore } from "./core.ts";
 import type { RoomSocket } from "./types.ts";
 
@@ -87,12 +87,11 @@ export async function handleSessionAttach(room: RoomCore, ws: RoomSocket, frame:
   room.writeAtt(ws, att);
   room.store.upsertBind({ route_id: hex, kind: "resumehello", created_at: now, pair_ref: "" });
   room.noteBind("resumehello");
-  await armResume(room, hex, now);
+  await syncHeapAlarm(room);
 
   const body = { v: PROTOCOL, route_id: hex };
   sendJSON(ws, Typ.SESSION_BOUND, rid, body);
   sendJSON(room.daemon, Typ.SESSION_BOUND, rid, body);
-  await settleHello(room);
 }
 
 export async function handleSessionEstablished(room: RoomCore, ws: RoomSocket, frame: Frame): Promise<void> {
@@ -120,7 +119,7 @@ export async function handleSessionEstablished(room: RoomCore, ws: RoomSocket, f
   room.store.upsertBind({ route_id: att.route_id, kind: "established", created_at: att.created_ms, pair_ref: "" });
   room.noteBind("established");
   room.deps.activity?.(room.now());
-  await clearKindRef(room.store, "resume_15s", att.route_id);
+  await syncHeapAlarm(room);
   client.send(encode(frame));
 }
 

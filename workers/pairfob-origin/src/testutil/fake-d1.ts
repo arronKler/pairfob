@@ -12,6 +12,7 @@ import {
   PRUNE_SELF_GRANTS_SQL,
   RELEASE_KICK_QUOTA_SQL,
   LIST_LIVE_DAEMON_IDS_SQL,
+  LIVE_DAEMON_SQL,
   SELECT_DAEMON_SQL,
   SELECT_GRANT_BY_ID_SQL,
   type DaemonRow,
@@ -216,6 +217,10 @@ export class FakeD1 implements D1Database {
     const s = sql.replace(/\s+/g, " ").trim();
     if (s === SELECT_GRANT_BY_ID_SQL) {
       return (this.grants.get(String(values[0])) ?? null) as T | null;
+    }
+    if (s === LIVE_DAEMON_SQL) {
+      const row = this.daemons.get(String(values[0]));
+      return (row && row.kicked_at === null ? { live: 1 } : null) as T | null;
     }
     if (s === SELECT_DAEMON_SQL) {
       return (this.daemons.get(String(values[0])) ?? null) as T | null;

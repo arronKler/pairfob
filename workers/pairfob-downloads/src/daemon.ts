@@ -16,13 +16,10 @@ const ORIGINS = new Set(["https://pairfob.com", "https://localhost", "capacitor:
 export async function daemonDownload(
   req: Request,
   assets: { fetch(req: Request): Promise<Response> },
-): Promise<Response | null> {
-  const url = new URL(req.url);
-  const prefix = url.pathname.startsWith("/daemon/") ? "/daemon/"
-    : url.pathname.startsWith("/dl/") ? "/dl/" : null;
-  const installer = url.pathname === "/install.sh";
-  if (!prefix && !installer) return null;
-  const name = prefix ? url.pathname.slice(prefix.length) : "install.sh";
+  path: string,
+): Promise<Response> {
+  const installer = path === "/install.sh";
+  const name = installer ? "install.sh" : path.slice(path.startsWith("/daemon/") ? "/daemon/".length : "/dl/".length);
   const headers = new Headers({ "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", Vary: "Origin" });
   const origin = req.headers.get("Origin");
   if (origin && ORIGINS.has(origin)) headers.set("Access-Control-Allow-Origin", origin);

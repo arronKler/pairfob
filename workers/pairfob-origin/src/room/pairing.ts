@@ -11,7 +11,7 @@ import { bytesToHex, isZeroRoute, newRouteId, routeHex } from "../crypto.ts";
 import { mintLoc } from "../crockford.ts";
 import { Typ, type Frame } from "../envelope.ts";
 import { parseJSONObject, reject, sendErr, sendJSON } from "../frames.ts";
-import { armPairFirst, clearKindRef, schedule, settleHello } from "./alarms.ts";
+import { armPairFirst, clearKindRef, schedule } from "./alarms.ts";
 import type { RoomCore } from "./core.ts";
 import type { RoomSocket } from "./types.ts";
 
@@ -19,7 +19,7 @@ import type { RoomSocket } from "./types.ts";
 // fails, put the alarm back with the slot deadline so cleanup is not postponed.
 async function restorePairAlarm(room: RoomCore, pairRef: string, deadline: number): Promise<void> {
   try {
-    await schedule(room.store, "pair_ttl", pairRef, deadline);
+    await schedule(room, "pair_ttl", pairRef, deadline);
   } catch {
     // The slot already records the old deadline; report the original failure.
   }
@@ -67,7 +67,7 @@ async function handlePairOpenLocked(room: RoomCore, ws: RoomSocket, frame: Frame
     try {
       existing.deadline = deadline;
       room.store.putSlot(existing);
-      await schedule(room.store, "pair_ttl", pairRef, deadline);
+      await schedule(room, "pair_ttl", pairRef, deadline);
     } catch {
       existing.deadline = previousDeadline;
       room.store.putSlot(existing);
@@ -106,7 +106,7 @@ async function handlePairOpenLocked(room: RoomCore, ws: RoomSocket, frame: Frame
     const loc = mintLoc((n) => room.random(n));
     try {
       room.store.putSlot({ pair_ref: pairRef, pair_loc: loc, deadline });
-      await schedule(room.store, "pair_ttl", pairRef, deadline);
+      await schedule(room, "pair_ttl", pairRef, deadline);
     } catch {
       if (existing) room.store.putSlot(existing);
       else room.store.deleteSlot();
@@ -178,7 +178,7 @@ async function handlePairCloseLocked(room: RoomCore, ws: RoomSocket, frame: Fram
     }
     await room.index()?.remove(slot.pair_loc, { daemon_id: room.daemonId, pair_ref: slot.pair_ref });
     room.store.deleteSlot();
-    await clearKindRef(room.store, "pair_ttl", pairRef);
+    await clearKindRef(room, "pair_ttl", pairRef);
   }
 }
 
@@ -254,5 +254,4 @@ export async function handlePairAttach(room: RoomCore, ws: RoomSocket, frame: Fr
   };
   sendJSON(ws, Typ.PAIR_ATTACHED, rid, body);
   sendJSON(room.daemon, Typ.PAIR_ATTACHED, rid, body);
-  await settleHello(room);
 }

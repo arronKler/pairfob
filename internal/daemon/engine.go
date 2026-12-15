@@ -23,6 +23,7 @@ import (
 	"pairfob/internal/envelope"
 	"pairfob/internal/journal"
 	"pairfob/internal/mux"
+	"pairfob/internal/remotedesktop"
 	runtimeapi "pairfob/internal/runtime"
 	"pairfob/internal/state"
 )
@@ -76,6 +77,8 @@ type pairingSlot struct {
 }
 
 type sess struct {
+	desktopOpens     desktopOpenHistory
+	desktopEnded     desktopEndedLog
 	routeID          [16]byte
 	deviceID         string
 	link             mux.Conn
@@ -150,17 +153,20 @@ func (e *Engine) sendSessionFrame(s *sess, frame envelope.Frame) error {
 }
 
 type Engine struct {
-	Updater   Updater
-	Machines  MachineLinker
-	Build     string // Immutable running binary version, set before serving sessions.
-	Hub       *mux.Hub
-	Conn      mux.Conn
-	RT        runtimeapi.Runtime
-	PK        ed25519.PublicKey
-	SK        ed25519.PrivateKey
-	DaemonID  string
-	Reconnect string
-	Devices   map[string]*Device
+	Desktop           remotedesktop.Host
+	desktop           *desktopSlot
+	desktopPreempting bool
+	Updater           Updater
+	Machines          MachineLinker
+	Build             string // Immutable running binary version, set before serving sessions.
+	Hub               *mux.Hub
+	Conn              mux.Conn
+	RT                runtimeapi.Runtime
+	PK                ed25519.PublicKey
+	SK                ed25519.PrivateKey
+	DaemonID          string
+	Reconnect         string
+	Devices           map[string]*Device
 
 	Store          *state.Store
 	Audit          *audit.Logger

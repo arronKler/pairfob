@@ -10,6 +10,7 @@ import {
 import {
   DirectError,
   directFailureDiagnostic,
+  type DirectCandidateSummary,
   type DirectFailureDiagnostic,
   type DirectICEGathering,
 } from "./direct-peer.ts";
@@ -28,11 +29,13 @@ import { DirectOfferWarmup } from "./direct-offer-warmup.ts";
 export type P2PAttemptObservation = {
   result: "connected" | "failed" | "cancelled";
   extra: DirectICEGathering | DirectFailureDiagnostic;
+  candidates?: DirectCandidateSummary;
 };
 
 export type FinishedP2PAttemptObservation = {
   result: "connected" | "failed";
   extra: DirectICEGathering | DirectFailureDiagnostic;
+  candidates?: DirectCandidateSummary;
 };
 
 export type DirectSessionHost = {
@@ -83,6 +86,7 @@ export class DirectSessionDriver {
   /** Held while a direct candidate owns the switch; `standby` once a relay was prepared beside it. */
   private commitAttempt: { abandon: AbortController; standby: boolean } | null = null;
   private unwatchIce: (() => void) | null = null;
+  private reportedUnsupported = false;
 
   constructor(private readonly host: DirectSessionHost) {}
 
@@ -338,6 +342,15 @@ export class DirectSessionDriver {
   }
 
   private startAutomaticDirectUpgrade(relay: SessionTransport): void {
+    if (typeof RTCPeerConnection === "undefined") {
+      if (!this.reportedUnsupported && !this.hidden && !pageHidden() && this.host.options.p2p === true &&
+          this.host.networkMode !== "relay" && !this.host.stopped && this.host.networkAvailable &&
+          this.host.getTransport() === relay && relay.kind === "relay") {
+        this.reportedUnsupported = true;
+        this.host.observe({ result: "failed", extra: "unsupported" });
+      }
+      return;
+    }
     if (!this.canAutoUpgrade(relay) || this.directAttempt) return;
     this.clearDirectRetry();
     void this.startDirectUpgrade(relay).then(
@@ -409,6 +422,7 @@ export class DirectSessionDriver {
       relay.close("transport_upgrade", new ProtocolError("disconnected", "连接已切换，请求结果未知"));
     } catch (error) {
       const diagnostic = directFailureDiagnostic(error);
+      const candidates = error instanceof DirectError ? error.candidates : undefined;
       recordConnectionDiagnostic({
         event: "direct_failed", transport: "p2p", reason: diagnostic,
         code: error instanceof ProtocolError ? error.code : undefined, elapsed_ms: performance.now() - startedAt,
@@ -416,6 +430,7 @@ export class DirectSessionDriver {
       this.host.observe({
         result: diagnostic === "cancelled" ? "cancelled" : "failed",
         extra: diagnostic,
+        ...(candidates ? { candidates } : {}),
       });
       throw error;
     } finally {

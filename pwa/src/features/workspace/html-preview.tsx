@@ -8,6 +8,7 @@ import { computersStore } from '../computers/catalog-store';
 import { useLiveSession } from '../computers/hooks';
 import { t } from '../../lib/i18n';
 import { messageOf } from '../../lib/notices';
+import { p2pFailureReason } from '../../lib/p2p-diagnostics';
 import { ProtocolError } from '../../lib/protocol/errors';
 import { notePreviewStage, usePreviewFrameWidth, usePreviewStageWidth, PREVIEW_DESKTOP_WIDTH, type PreviewControls } from './preview-controls';
 import type { FoundLines } from './file-find';
@@ -94,6 +95,8 @@ export function HTMLPreview({ snapshot, wrap, controls, found = null }: {
   const { mode, started, reload } = controls;
   const network = useSyncExternalStore(connectionStore.subscribe, connectionStore.get);
   const direct = network.sessionTransport === 'p2p' && !network.transportSwitching && network.networkOnline && network.phase === 'live';
+  const p2pHint = p2pFailureReason(network, { detectUnsupported: true, includeConfigState: true });
+  const p2pRequiredText = p2pHint ? `${t('preview.p2pRequired')} ${p2pHint}` : t('preview.p2pRequired');
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [source, setSource] = useState<string | null>(null);
   const [error, setError] = useState('');
@@ -160,7 +163,7 @@ export function HTMLPreview({ snapshot, wrap, controls, found = null }: {
       } catch (error) {
         if (current()) setError(error instanceof ProtocolError && error.code === 'unknown_op'
           ? t('workspace.media.unsupportedDaemon') : error instanceof ProtocolError && error.code === 'p2p_required'
-            ? t('preview.p2pRequired') : messageOf(error));
+            ? p2pRequiredText : messageOf(error));
       }
     })();
     return () => { alive = false; stops.forEach(stop => stop()); resources.close(); };
@@ -173,7 +176,7 @@ export function HTMLPreview({ snapshot, wrap, controls, found = null }: {
       : <PreviewFrame key={loaded.token} loaded={loaded} hidden={mode !== 'preview'} onError={setRuntimeError} onMissing={noteMissing} onSize={setPageSize}
         width={sized ? frameWidth : null} />)}
     {mode === 'preview' ? <>
-      {!direct ? <p className="workspace-feedback" role="status">{t('preview.p2pRequired')}</p>
+      {!direct ? <p className="workspace-feedback" role="status">{p2pRequiredText}</p>
         : error ? <p className="workspace-feedback workspace-error" role="alert">{error}</p>
         : loaded ? null
         : <p className="workspace-feedback" role="status">{t('preview.loading')}</p>}

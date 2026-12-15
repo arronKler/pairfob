@@ -2,7 +2,7 @@ import { DAEMON_ID_RE, FWD_FLUSH_BYTES, HELLO_GRACE_MS, RESUME_MS, TICKET_MS, TI
 import { bytesToHex, sha256Hex, timingSafeEqual } from "../crypto.ts";
 import { Typ } from "../envelope.ts";
 import { encodeJSON } from "../frames.ts";
-import { harvestDue, settleHello, syncHeapAlarm } from "./alarms.ts";
+import { harvestDue, syncHeapAlarm } from "./alarms.ts";
 import { isRegisteredDaemon, needsConstructorSql, newAttachment, readAttachment, type Attachment } from "./attachment.ts";
 import type { PairIndexClient, RoomDeps, RoomSocket, RoomStore } from "./types.ts";
 import { TeardownNotifications } from "./teardown-notifications.ts";
@@ -225,7 +225,7 @@ export class RoomCore {
     const pair_ticket = bytesToHex(this.random(16));
     this.store.insertTicket({ ticket: pair_ticket, pair_ref: slot.pair_ref, deadline: now + TICKET_MS });
     this.store.upsertAlarm("ticket_15s", pair_ticket, now + TICKET_MS);
-    await syncHeapAlarm(this.store);
+    await syncHeapAlarm(this);
     return { ok: true, pair_ticket, pair_ref: slot.pair_ref };
   }
 
@@ -235,6 +235,9 @@ export class RoomCore {
       if (!TICKET_RE.test(ticket) || role !== "client") return { ok: false };
       const row = this.store.consumeTicket(ticket, this.now());
       if (!row) return { ok: false };
+      // The upgrade arms the next deadline after consuming the ticket. Its
+      // old expiry would only wake the room to delete an absent ticket.
+      this.store.deleteAlarmsByKindRef("ticket_15s", ticket);
     }
     const att = newAttachment(role === "daemon" ? "daemon" : "phone", this.now());
     return { ok: true, attachment: att, tags: [att.role, att.kind] };
@@ -259,18 +262,21 @@ export class RoomCore {
       notifications.close(ws, 1000, "daemon_offline");
       this.releaseBind(ws, a);
     }
-    const slot = this.store.loadSlot();
-    if (slot) {
-      const loc = slot.pair_loc;
-      this.store.deleteSlot();
-      void this.index()?.remove(loc, { daemon_id: this.daemonId, pair_ref: slot.pair_ref });
-    }
+    this.discardPairSlot();
     this.daemon = null;
     if (daemon && reason === "replaced") {
       notifications.close(daemon, 1000, "replaced");
     }
     void reason;
     if (!pending) notifications.finish();
+  }
+
+  private discardPairSlot(): void {
+    const slot = this.store.loadSlot();
+    if (!slot) return;
+    this.store.deleteSlot();
+    this.store.deleteAlarmsByKindRef("pair_ttl", slot.pair_ref);
+    void this.index()?.remove(slot.pair_loc, { daemon_id: this.daemonId, pair_ref: slot.pair_ref });
   }
 
   notifyReplaced(): void {
@@ -284,12 +290,7 @@ export class RoomCore {
       notifications.close(ws, 1000, "replaced");
       this.releaseBind(ws, a);
     }
-    const slot = this.store.loadSlot();
-    if (slot) {
-      const loc = slot.pair_loc;
-      this.store.deleteSlot();
-      void this.index()?.remove(loc, { daemon_id: this.daemonId, pair_ref: slot.pair_ref });
-    }
+    this.discardPairSlot();
     notifications.finish();
   }
 
@@ -332,8 +333,9 @@ export class RoomCore {
 
   private releaseBind(ws: RoomSocket, att: Attachment): void {
     if (!att.route_id) return;
-    for (const kind of ["resume_15s", "pair_first_15s", "pair_confirm_30s"] as const) {
-      this.store.deleteAlarmsByKindRef(kind, att.route_id);
+    if (att.kind === "pairing") {
+      this.store.deleteAlarmsByKindRef("pair_first_15s", att.route_id);
+      this.store.deleteAlarmsByKindRef("pair_confirm_30s", att.route_id);
     }
     this.deleteBind(att.route_id);
     this.writeAtt(ws, { ...att, kind: "none", route_id: "" });
@@ -431,13 +433,13 @@ export class RoomCore {
   /** A disconnected socket cannot owe a handshake timeout. Other deadlines stay armed. */
   settleClosedSocket(ws: RoomSocket): Promise<void> {
     this.store.ensureSchema();
-    return settleHello(this, ws);
+    return syncHeapAlarm(this, undefined, ws);
   }
 
   async alarm(): Promise<void> {
     const notifications = await harvestDue(this);
     this.flushFwd();
-    await syncHeapAlarm(this.store);
+    await syncHeapAlarm(this);
     notifications.finish();
   }
 

@@ -18,6 +18,7 @@ import { clearNotice, visibleNotice } from "../../app/notices-store";
 import { setLang } from "../../lib/i18n";
 import { NETWORK_MODE_KEY } from "../../lib/network-mode";
 import { DirectError } from "../../lib/protocol/direct-peer";
+import { directIceServers, setOriginIceServers } from "../../lib/protocol/ice-servers";
 import type { PairResult } from "../../lib/protocol/client";
 import type { LiveSession } from "../../lib/protocol/session-types";
 import { stopPolling } from "../../features/connection/controller";
@@ -128,6 +129,7 @@ afterEach(async () => {
     setSessionTransport("relay");
     noteRelayRtt(null);
     noteP2PAttempt(null);
+    setOriginIceServers(undefined);
     clearNotice();
     setNetworkMode("auto");
     localStorage.removeItem(NETWORK_MODE_KEY);
@@ -274,6 +276,39 @@ describe("settings network transport (actual App)", () => {
     const fail = app.querySelector(".computer-panel .cp-note");
     expect(fail?.textContent).toBe("两端网络无法互相直连，常见于蜂窝网络或严格 NAT。");
     expect(fail?.classList.contains("is-warn")).toBeTrue();
+  });
+
+  test("surfaces candidate summary and distinguishes STUN-less timeout from strict NAT in diagnostics", () => {
+    applyOriginConfig({
+      protocol: 2,
+      p2p: true,
+      iceServers: [{ urls: "turn:turn.example.com:3478", username: "u", credential: "p" }],
+    });
+    expect(directIceServers()).toEqual([{ urls: "turn:turn.example.com:3478", username: "u", credential: "p" }]);
+    setSessionTransport("relay");
+    noteP2PAttempt({
+      result: "failed",
+      extra: "channel_timeout",
+      candidates: { host: 2, srflx: 0, relay: 0 },
+    });
+    attachLiveSession(fakeSession(() => {}));
+    mountSettings();
+    const app = appRoot();
+    expect(connectionStore.get().lastP2PFailure).toBe("channel_timeout");
+    expect(connectionStore.get().lastP2PCandidates).toEqual({ host: 2, srflx: 0, relay: 0 });
+    const diag = app.querySelector(".p2p-diag-item");
+    expect(diag?.textContent).toContain("UDP/STUN 被拦截");
+    expect(diag?.textContent).toContain("本地 2 · STUN 0 · 中继 0");
+  });
+
+  test("surfaces WebRTC unsupported diagnostic in Settings", () => {
+    setLang("en");
+    applyOriginConfig({ protocol: 2, p2p: true });
+    setSessionTransport("relay");
+    noteP2PAttempt({ result: "failed", extra: "unsupported" });
+    attachLiveSession(fakeSession(() => {}));
+    mountSettings();
+    expect(appRoot().querySelector(".computer-panel .cp-note")?.textContent).toContain("WebRTC is unavailable");
   });
 });
 

@@ -6,8 +6,9 @@
   "workers_dev": false,
   "preview_urls": false,
   "vars": {
-    "BUILD": "2026-12-03.1",
+    "BUILD": "2026-12-15.1",
     "P2P_OPEN": "1",
+    "LEGACY_DAEMON_HEARTBEAT": "1",
     "APP_ORIGINS": "https://localhost"
   },
   "observability": {

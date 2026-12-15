@@ -11,7 +11,9 @@ export {
   type UploadWriteInput,
 } from "./attachments.ts";
 export {
+  DirectError,
   directFailureDiagnostic,
+  type DirectCandidateSummary,
   type DirectFailureDiagnostic,
 } from "./direct-peer.ts";
 export {

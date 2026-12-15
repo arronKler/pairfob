@@ -51,3 +51,26 @@ it("retains the original upsert behavior for legacy duplicate task references", 
   expect(result).toContainEqual({ at: 500, kind: "pair_ttl", ref: "pair" });
   expect(result).toContainEqual({ at: 300, kind: "hello_5s", ref: "other" });
 });
+
+it("invalidates the cached SQL minimum on every queue mutation, including after a wake", async () => {
+  const stub = env.DAEMON_ROOM.get(env.DAEMON_ROOM.idFromName(crypto.randomUUID()));
+  await runInDurableObject(stub, async (_, ctx) => {
+    const store = new CfStore(ctx.storage);
+    expect(store.minAlarmAt()).toBeNull();
+    const empty = store.stats.sql;
+    expect(store.minAlarmAt()).toBeNull();
+    expect(store.stats.sql).toBe(empty);
+    store.upsertAlarm("pair_ttl", "pair", 200);
+    expect(store.minAlarmAt()).toBe(200);
+    store.upsertAlarm("ticket_15s", "ticket", 100);
+    expect(store.minAlarmAt()).toBe(100);
+    store.upsertAlarm("ticket_15s", "ticket", 300);
+    expect(store.minAlarmAt()).toBe(200);
+    store.deleteAlarmsByKindRef("pair_ttl", "pair");
+    expect(store.minAlarmAt()).toBe(300);
+    const awake = new CfStore(ctx.storage);
+    expect(awake.minAlarmAt()).toBe(300);
+    awake.deleteAlarmRows(awake.dueAlarms(300));
+    expect(awake.minAlarmAt()).toBeNull();
+  });
+});

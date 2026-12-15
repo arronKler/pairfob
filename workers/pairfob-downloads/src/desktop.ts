@@ -17,10 +17,9 @@ const PREFIX = "/desktop/";
 export async function desktopDownload(
   req: Request,
   assets: { fetch(req: Request): Promise<Response> },
-): Promise<Response | null> {
-  const url = new URL(req.url);
-  if (!url.pathname.startsWith(PREFIX)) return null;
-  const name = url.pathname.slice(PREFIX.length);
+  path: string,
+): Promise<Response> {
+  const name = path.slice(PREFIX.length);
   const headers = new Headers({
     "Cache-Control": "no-store",
     "X-Content-Type-Options": "nosniff",

@@ -2,7 +2,7 @@
 
 Mux and product events live in two places:
 
-1. **Workers Logs** — structured `console.log` JSON (`kind: "pairfob"`) for enroll, pair-intent, WebSocket open/close, bind, errors, late alarms, page class, and first-party beacons. Invocation logs stay on; they record `<Method> <URL>`. Do not put secrets on the path. `pair_ticket` is a query parameter, so do not log `req.url`. Production currently stores funnel events here (`observability.logs.persist`). `fwd` stays off the log stream because of volume.
+1. **Workers Logs** — structured `console.log` JSON (`kind: "pairfob"`) for enroll, pair-intent, client WebSocket open/close, abnormal daemon closes, bind, errors, late alarms, page class, and first-party beacons. The hosted configuration disables invocation logs. Do not put secrets on the path. `pair_ticket` is a query parameter, so do not log `req.url`. Production currently stores funnel events here (`observability.logs.persist`). `fwd` stays off the log stream because of volume.
 2. **Workers Analytics Engine** dataset `pairfob` (binding `METRICS`) — durable SQL counters. Isolate `counters` on `GET /v2/admin/stats` are a per-isolate snapshot only. If `wrangler deploy` still returns `10089` after the account-level enable, attach `METRICS` with a settings PATCH that `inherit`s existing bindings and adds `{ type: "analytics_engine", name: "METRICS", dataset: "pairfob" }`.
 
 `pairfob` does not phone home. `PAIRFOB_TRACE=1` stays on the user machine.
@@ -25,6 +25,18 @@ Labels are fail-closed: only `[A-Za-z0-9._:-]{1,64}`. `jg_` / `rt_` / `it_` / `p
 
 ### Server events
 
+The Worker emits every upgrade and close to Analytics Engine. When
+`writeDataPoint` returns without throwing, daemon opens and routine daemon
+closes (1000/1001 with empty, normal or closed reasons) skip a second copy in
+Workers Logs. Missing bindings or synchronous write failures retain the
+console fallback. Keep using Analytics Engine for totals. A successful call
+does not guarantee ingestion or an unsampled record.
+
+`daemon_registered` carries the authenticated connection's reported release
+in `blob3` and sets `blob4` to `replaced` when it displaced another registered
+socket. A sustained high replacement rate can indicate overlapping daemon
+instances. Check restarts and shared identities before changing retry behavior.
+
 `enroll`, `pair_intent`, `ws_open`, `ws_close`, `bind`, `fwd`, `alarm_late`, `error`, `page`
 
 `page` dimensions: `home`, `home_zh`, `pair`, `docs`, `install`, `download`. Asset files are not counted.
@@ -37,6 +49,10 @@ Same-origin browser POST, 60 / minute / IP. Body `{ v: 2, events: [{ name, resul
 
 `pwa_boot`, `pwa_pairing_start`, `pwa_pairing_result`, `pwa_resume`, `pwa_live`, `pwa_disconnect`, `pwa_terminal`, `pwa_agent_trace`, `pwa_settings`, `pwa_p2p`, `pwa_add_computer`, `site_copy`
 
+The PWA groups events for up to three seconds from the first queued event.
+Eight events, a hidden document or pagehide flush the batch immediately.
+These events are best effort. Abrupt process termination can lose a pending batch.
+
 Clients cannot emit `enroll` / `ws_open` / `error`.
 
 ## Query
@@ -45,7 +61,13 @@ Clients cannot emit `enroll` / `ws_open` / `error`.
 
 Apply D1 migration `0007_conversion.sql` before deploying the corresponding
 Worker (`bunx wrangler d1 migrations apply pairfob --remote` from the Worker
-directory). Do not run this on production as part of local verification.
+directory). Apply `0008_activity_writes.sql` in the same ordered migration
+sequence to remove the unused last-active index. The funnel counts all rows in
+a single scan and still uses the same five-minute checkpoint interval. Each
+checkpoint saves one [indexed row write](https://developers.cloudflare.com/d1/platform/pricing/).
+If an external report requires a last-active range index, it can be restored
+with `CREATE INDEX daemons_last_active ON daemons(last_active_at)`. Local
+verification uses only the isolated test database.
 
 `GET /v2/admin/funnel`, with the same `Authorization: Bearer` operator token
 as `/v2/admin/stats`, returns `installed`, `paired`, `active_7d`,
@@ -121,6 +143,64 @@ WHERE timestamp >= NOW() - INTERVAL '1' DAY
 Live sockets are **not** AE gauges. Sample them with `GET /v2/admin/stats` (up to 32 rooms) or by Durable Object `getWebSockets().length`.
 
 ## Runbook
+
+### Legacy daemon heartbeat cost
+
+With `LEGACY_DAEMON_HEARTBEAT=1`, an authenticated daemon reporting the old
+hard-coded version `0.1.0` must send a valid zero-route envelope PING before
+the room records a boolean hint in its SQLite-backed KV. The version alone
+is ambiguous. The daemon switched to free protocol pings before it began
+reporting its real release. Each daemon upgrade reads one hint. The first
+matching PING sets it once, even across hibernation. No extra lookup is
+needed per heartbeat. Registration with another version clears the hint.
+
+The first link stays on its original path. On the next natural reconnect,
+the room signals the entry Worker via the internal upgrade response. The
+Worker proxies only these daemon links and waits for the room's successful
+registration reply before answering zero-route PINGs. The varying eight-byte
+counter must be echoed exactly, so a single static auto-response cannot
+answer them. Phone checkpoints, other control frames and opaque forwards
+still reach the room. The bridge propagates closes and errors in both
+directions. Like protocol pings, a local PONG confirms transport to the
+edge. It cannot establish that the room is responsive. Monitor successful
+binds, client round trips and reconnects separately.
+
+To compare equivalent UTC windows, restrict GraphQL to the deployed
+`DaemonRoom` and `PairingIndex` namespace IDs. Use
+`durableObjectsInvocationsAdaptiveGroups` grouped by `type` for HTTP,
+alarms and RPC. Compare `hibernation` to sampled room frames as a cross-check
+only. It includes lifecycle events. Upgrades may appear when they close.
+Use [DO pricing](https://developers.cloudflare.com/durable-objects/platform/pricing/)
+to estimate request units as HTTP including upgrades, plus alarms and RPC
+sessions, plus incoming room messages divided by 20. Count each upgrade
+once. Never add sampled frames and hibernation events together.
+
+```sql
+SELECT blob2 AS source, blob3 AS frame, SUM(_sample_interval * double1) AS messages,
+       SUM(_sample_interval * double2) AS wire_bytes
+FROM pairfob
+WHERE timestamp >= NOW() - INTERVAL '1' DAY AND blob1 = 'relay_frame'
+GROUP BY blob2, blob3
+```
+
+Exclude `edge_daemon` from incoming room messages. Its PINGs use
+[Worker CPU but no per-message Worker requests](https://developers.cloudflare.com/workers/platform/pricing/).
+Sum `daemon` and `edge_daemon` PINGs for total authenticated daemon heartbeats.
+Check Worker CPU, storage rows, room duration, upgrade churn, replacement
+closes and authentication failures alongside request units. A rise in
+`heartbeat_hint_failed` warrants checking storage. Set
+`LEGACY_DAEMON_HEARTBEAT=0` and redeploy to bypass the hint on new upgrades.
+No schema rollback or client update is required.
+
+From `workers/pairfob-origin`, run `bun run e2e:wrangler daemon-heartbeat`.
+The accelerated test replays 3,456 sequential PINGs per link (24 hours at
+25 seconds), checks each PONG and counts room messages on the initial
+and subsequent link. One upgrade and one registration per idle link give
+173.85 versus 1.05 estimated DO request units, excluding a matched test-only
+nonzero-route probe. At 24 reconnects per day, even with every heartbeat
+offloaded the same calculation gives 198 versus 25.2 units. Keep the
+connection count and traffic mix in any extrapolation. Actual cost depends
+on all namespaces, billing period, included usage and rounding.
 
 ### Compare cost and slow events separately
 
@@ -217,6 +297,18 @@ Remove the isolated Worker and namespace after collecting their metrics.
 
 ### Abandoned alarm queues
 
+For the five-second hello and fifteen-second DeviceHello deadlines, the
+persisted WebSocket attachment holds the start time. The platform alarm
+covers the earliest live socket or SQL deadline. Hibernation preserves the
+attachment, and the handler sweeps all expired sockets even with zero SQL
+rows. Old hello and resume rows drain in bounded batches. The SQL minimum is
+cached within one room instance until the next queue mutation.
+
+The platform still charges for alarm scheduling and invocations. The
+`connection-cost.e2e.ts` test counts SQL cursor reads, writes and statements
+after the schema upgrade. It excludes platform alarms, D1 and the optional
+legacy heartbeat hint. Compare like-for-like registration and traffic mixes.
+
 Compare SQL `alarms` row counts and oldest deadlines with actual alarm
 invocations. A past timestamp returned by `getAlarm()` is not evidence that
 the scheduler will still deliver it: platform retries are bounded. The store
@@ -226,7 +318,7 @@ work is rearmed after the current time.
 The queue has indexes on `at` and `(kind, ref)`. Each invocation drains at most
 128 rows; socket-wide hello/resume sweeps run once per batch. Future rows and
 established sockets survive historical backlog recovery. Do not delete the
-queue directly: its pairing expiry and pending-session actions still matter.
+queue directly. Pairing and unconsumed ticket expiry still depend on it.
 Deletion matches the complete harvested row, since SQLite can reuse a row ID
 while a TTL handler waits for a concurrent pairing refresh. An unchanged
 deadline avoids SQL writes; a refreshed deadline updates the existing row

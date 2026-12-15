@@ -13,10 +13,12 @@ export class RoomActivity {
 
   constructor(private storage: Storage, private db: D1Database, private daemonId: string) {}
 
-  touch(now: number): Promise<void> {
-    if (this.running) return this.running;
+  // Only newly started I/O needs a waitUntil registration. Hot FWD and
+  // keepalive paths can return immediately during the checkpoint interval.
+  touch(now: number): Promise<void> | undefined {
+    if (this.running) return;
     if (now < this.retryAt || (this.checkpoint?.written && now - this.checkpoint.written < ACTIVITY_INTERVAL_MS)) {
-      return Promise.resolve();
+      return;
     }
     this.running = this.write(now).catch(() => {
       this.retryAt = now + 30_000;

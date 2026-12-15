@@ -33,16 +33,18 @@ export function pageClass(path: string): string | null {
   if (path === "/" || path === "/index.html") return "home";
   if (path === "/zh" || path === "/zh/" || path === "/zh/index.html") return "home_zh";
   if (path === "/pair" || path === "/pair/" || path === "/pair.html") return "pair";
+  if (path.startsWith("/doc/assets/")) return null;
   if (path === "/doc" || path.startsWith("/doc/")) return "docs";
   if (path === "/install.sh") return "install";
   if (path.startsWith("/dl/")) return "download";
   return null;
 }
 
-export function observeDocument(env: Env, method: string, path: string, status: number): void {
+export function observeDocument(env: Env, method: string, path: string, status: number, contentType: string | null): void {
   if (method !== "GET") return;
   if (status < 200 || status >= 300) return;
   const klass = pageClass(path);
+  if (klass === "docs" && !contentType?.toLowerCase().includes("text/html")) return;
   if (klass) observePage(env, klass);
 }
 

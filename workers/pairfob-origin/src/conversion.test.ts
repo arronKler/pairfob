@@ -87,3 +87,19 @@ test("funnel is admin-only, no-store, and fails closed before migration", async 
   f.sql.exec("DROP TABLE conversion_tracking");
   expect((await handleAdmin(request(), env))?.status).toBe(503);
 });
+
+test("only new checkpoint work needs a waitUntil task during a frame burst", async () => {
+  const f = fixture();
+  const writer = new RoomActivity(f.storage, f.db, "old");
+  const now = Date.now();
+  const first = writer.touch(now);
+  expect(first).toBeInstanceOf(Promise);
+  expect(writer.touch(now + 1)).toBeUndefined();
+  await first;
+  let tasks = 0;
+  for (let i = 2; i <= 10_000; i++) if (writer.touch(now + i)) tasks++;
+  expect(tasks).toBe(0);
+  expect(f.writes()).toBe(1);
+  await writer.touch(now + ACTIVITY_INTERVAL_MS);
+  expect(f.writes()).toBe(2);
+});
