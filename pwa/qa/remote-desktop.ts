@@ -1,3 +1,4 @@
+import { ProtocolError } from "../src/lib/protocol/errors";
 import { record } from "./environment";
 import { readDesktopObservation, type DesktopRPC } from "../src/lib/protocol/remote-desktop";
 
@@ -39,6 +40,7 @@ export function fixtureDesktop(): DesktopRPC {
         if (observe && result) record("read", "DesktopPing", [observe, keyframe, result]);
         return result;
       },
+      ...(inner.restart && { restart: inner.restart.bind(inner) }),
       async input(event) {
         record("mutation", "DesktopInput", [event]);
         return inner.input(event);
@@ -63,8 +65,13 @@ export function fixtureDesktop(): DesktopRPC {
       if (closed) { await closePeer(); throw new Error("Closed"); }
       return { sdp: result.sdp, display: result.display };
     },
+    async restart(sdp: string) {
+      record("mutation", "DesktopRestart");
+      const result = await request("/restart?id=" + encodeURIComponent(id), { sdp });
+      return { sdp: result.sdp };
+    },
     async ping(observe = false, keyframe = false) {
-      if (closed) throw new Error("Closed");
+      if (closed) throw new ProtocolError("forbidden", "desktop session closed normally");
       if (!observation) return;
       const result = await request("/ping?id=" + encodeURIComponent(id), { observe, keyframe });
       record("read", "DesktopPing", [observe, keyframe, result]);

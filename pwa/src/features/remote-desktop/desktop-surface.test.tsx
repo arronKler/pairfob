@@ -1,11 +1,12 @@
 import { happy, resetBoardTestDOM } from "../../../test-support/dom";
 import { renderReact, unmountReact } from "../../../test-support/react-harness";
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { act } from "react";
 import { appRoot } from "../../app/dom-root";
 import { setLang, t } from "../../lib/i18n";
 import { NO_OPERATION_CAPABILITIES } from "../../lib/operations";
 import type { PairResult } from "../../lib/protocol/client";
+import { ProtocolError } from "../../lib/protocol/errors";
 import type { DesktopEvent, DesktopObservation, DesktopRPC } from "../../lib/protocol/remote-desktop";
 import type { LiveSession } from "../../lib/protocol/session-types";
 import { attachLiveSession, setComputers, setCredential } from "../computers/catalog-store";
@@ -143,24 +144,28 @@ function setPointerProfile(fine: boolean, coarse: boolean): void {
 }
 
 function createFakeSession(ctrl: MockSessionCtrl): LiveSession {
-  const desktop = (): DesktopRPC => ({
-    async open(_sdp, control, audio, quality) {
-      ctrl.openCalls.push({ control, audio, quality });
-      if (ctrl.failNextOpen) {
-        const msg = ctrl.failNextOpen;
-        ctrl.failNextOpen = null;
-        throw new Error(msg);
-      }
-      return { sdp: "v=0\r\n", display: "Built-in Retina 16\"" };
-    },
-    async ping() {
-      const nextErr = ctrl.pingFailures?.shift();
-      if (nextErr) throw nextErr;
-      return ctrl.observation;
-    },
-    async input(event) { ctrl.inputEvents.push(event); },
-    async close() { ctrl.closeCalls += 1; },
-  });
+  const desktop = (): DesktopRPC => {
+    let closed = false;
+    return {
+      async open(_sdp, control, audio, quality) {
+        ctrl.openCalls.push({ control, audio, quality });
+        if (ctrl.failNextOpen) {
+          const msg = ctrl.failNextOpen;
+          ctrl.failNextOpen = null;
+          throw new Error(msg);
+        }
+        return { sdp: "v=0\r\n", display: "Built-in Retina 16\"" };
+      },
+      async ping() {
+        if (closed) throw new ProtocolError("forbidden", "desktop session closed normally");
+        const nextErr = ctrl.pingFailures?.shift();
+        if (nextErr) throw nextErr;
+        return ctrl.observation;
+      },
+      async input(event) { ctrl.inputEvents.push(event); },
+      async close() { closed = true; ctrl.closeCalls += 1; },
+    };
+  };
   return {
     desktop,
     isConnected: () => true,
@@ -567,32 +572,43 @@ test("transient peer drop auto-reconnects seamlessly, while brief ICE disconnect
     latestPeer!.onconnectionstatechange?.();
   });
   expect(getDesktopLive()).toBeTrue();
+  expect(appRoot().querySelector(".rd-frozen-veil")).not.toBeNull();
+  act(() => {
+    const now = performance.now();
+    frameCb.cb?.(now, { presentationTime: now, expectedDisplayTime: now, rtpTimestamp: 102 } as VideoFrameCallbackMetadata);
+  });
   expect(appRoot().querySelector(".rd-frozen-veil")).toBeNull();
 
-  // Hard ICE failure -> enters auto-reconnecting and automatically restores stream without user tap
-  await act(async () => {
-    latestPeer!.connectionState = "failed";
-    latestPeer!.onconnectionstatechange?.();
-    await Promise.resolve();
-  });
-  expect(getDesktopLive()).toBeFalse();
-  expect(appRoot().textContent).toContain(t("desktop.reconnectingHost", { host: "MacBook Pro" }));
+  // Hold the retry callback so both UI states are observable even on a slow runner.
+  let retry: (() => void) | undefined;
+  const nativeTimeout = window.setTimeout.bind(window);
+  const timer = spyOn(window, "setTimeout").mockImplementation(((callback: () => void, ms: number, ...args: unknown[]) => {
+    if (ms !== 800) return nativeTimeout(callback, ms, ...args);
+    retry = callback;
+    return 999899;
+  }) as typeof window.setTimeout);
+  try {
+    await act(async () => {
+      latestPeer!.connectionState = "failed";
+      latestPeer!.onconnectionstatechange?.();
+    });
+    expect(getDesktopLive()).toBeFalse();
+    expect(appRoot().textContent).toContain(t("desktop.reconnectingHost", { host: "MacBook Pro" }));
+    expect(retry).toBeFunction();
+    await act(async () => { retry!(); });
+    expect(getDesktopLive()).toBeTrue();
+    expect(ctrl.openCalls).toHaveLength(2);
 
-  await act(async () => {
-    await new Promise((done) => setTimeout(done, 900));
-  });
-  expect(getDesktopLive()).toBeTrue();
-  expect(ctrl.openCalls).toHaveLength(2);
-
-  // Explicit user disconnect must NOT auto-reconnect
-  const disconnectBtn = appRoot().querySelector<HTMLButtonElement>(`button[aria-label="${t("desktop.disconnect")}"]`)!;
-  await act(async () => {
-    disconnectBtn.click();
-    await new Promise((done) => setTimeout(done, 900));
-  });
-  expect(getDesktopLive()).toBeFalse();
-  expect(ctrl.openCalls).toHaveLength(2);
-  expect(appRoot().textContent).toContain(t("desktop.disconnectedTitle"));
+    retry = undefined;
+    const disconnectBtn = appRoot().querySelector<HTMLButtonElement>(`button[aria-label="${t("desktop.disconnect")}"]`)!;
+    await act(async () => { disconnectBtn.click(); });
+    expect(getDesktopLive()).toBeFalse();
+    expect(retry).toBeUndefined();
+    expect(ctrl.openCalls).toHaveLength(2);
+    expect(appRoot().textContent).toContain(t("desktop.disconnectedTitle"));
+  } finally {
+    timer.mockRestore();
+  }
 });
 
 test("phone portrait compact topbar avoids nested box, shows clear mode capsule, and view-only HUD hides touchpad toggle", async () => {

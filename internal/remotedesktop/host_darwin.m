@@ -9,9 +9,16 @@ static CGRect bounds;
 static CGDirectDisplayID displayID;
 static NSStatusItem *indicator;
 
-static void statusLine(NSDictionary *value) {
+static BOOL statusLine(NSDictionary *value) {
     NSData *data = [NSJSONSerialization dataWithJSONObject:value options:0 error:NULL];
-    fwrite(data.bytes,1,data.length,stdout); fputc('\n',stdout); fflush(stdout);
+    return data && fwrite(data.bytes,1,data.length,stdout) == data.length &&
+        fputc('\n',stdout) != EOF && fflush(stdout) == 0;
+}
+
+// Publish readiness on the main queue, which also owns startup failure and exit.
+static void publishDisplay(NSString *name) {
+    if (!statusLine(@{@"display":name})) { PFStop(@"Disconnected"); return; }
+    atomic_store(&active,true);
 }
 
 static NSString *classifyStopReason(NSString *reason) {
@@ -148,8 +155,7 @@ static void startSharing(NSString *device, NSString *quality, BOOL audio, NSStri
                     PFStop(error.localizedDescription);
                     return;
                 }
-                atomic_store(&active,true);
-                statusLine(@{@"display":screen.localizedName});
+                dispatch_async(dispatch_get_main_queue(),^{ publishDisplay(screen.localizedName); });
             });
         });
     }];

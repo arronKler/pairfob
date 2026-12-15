@@ -386,3 +386,58 @@
 .rd-pop-muted {
   color: var(--muted);
 }
+
+.rd-popover-clipboard {
+  width: min(304px, calc(100% - 20px));
+}
+
+.rd-clip-actions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
+  gap: 6px;
+}
+
+.rd-clip-btn {
+  gap: 5px;
+  padding: 9px 8px;
+}
+
+.rd-clip-status {
+  margin-top: 8px;
+  font-size: var(--text-caption);
+  line-height: 1.4;
+  color: var(--muted);
+
+  &.is-ok {
+    color: var(--ok);
+  }
+
+  &.is-warn {
+    color: var(--warn);
+  }
+}
+
+.rd-clip-fallback {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.rd-clip-box {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px;
+  border-radius: var(--r-sm);
+  background: var(--sink);
+  border: 1px solid var(--line-strong);
+  color: var(--ink);
+  font-size: 16px;
+  line-height: 1.4;
+  resize: vertical;
+}
+
+.rd-clip-fallback-actions {
+  display: flex;
+  justify-content: flex-end;
+}

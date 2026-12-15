@@ -27,7 +27,7 @@ func validateOffer(req Request) error {
 			switch a.Key {
 			case "candidate":
 				c, err := ice.UnmarshalCandidate(a.Value)
-				if err != nil || c.Type() == ice.CandidateTypeRelay {
+				if err != nil || (c.Type() == ice.CandidateTypeRelay && !directice.AllowRelayCandidates()) {
 					return false
 				}
 			case "sendonly", "sendrecv", "inactive":
@@ -75,7 +75,7 @@ func createMedia(req Request) (*mediaPeer, error) {
 	var settings webrtc.SettingEngine
 	settings.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4, webrtc.NetworkTypeUDP6, webrtc.NetworkTypeTCP4, webrtc.NetworkTypeTCP6})
 	settings.SetICETCPMux(mux)
-	pc, err := webrtc.NewAPI(webrtc.WithSettingEngine(settings)).NewPeerConnection(webrtc.Configuration{ICEServers: []webrtc.ICEServer{{URLs: []string{"stun:stun.cloudflare.com:3478"}}}})
+	pc, err := webrtc.NewAPI(webrtc.WithSettingEngine(settings)).NewPeerConnection(webrtc.Configuration{ICEServers: directice.ICEServers()})
 	if err != nil {
 		mux.Close()
 		return nil, err

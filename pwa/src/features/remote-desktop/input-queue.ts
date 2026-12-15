@@ -9,11 +9,12 @@ export class DesktopInputQueue {
   private frame = 0;
   private stopped = false;
 
-  constructor(private write: (e: DesktopEvent) => Promise<unknown>, private failed: () => void) {}
+  constructor(private write: (e: DesktopEvent) => Promise<unknown>, private failed: (error?: unknown) => void) {}
 
   send(event: DesktopEvent) {
     if (this.stopped) return false;
     const last = this.queue.at(-1);
+    if (event.kind === "release" && last?.kind === "release") return true;
     if (event.kind === "move" && last?.kind === "move") this.queue.pop();
     if (event.kind === "scroll" && last?.kind === "scroll") {
       this.queue.pop();
@@ -39,7 +40,7 @@ export class DesktopInputQueue {
   private flush() {
     while (!this.stopped && this.inFlight < 4 && this.queue.length) {
       this.inFlight++;
-      void this.write(this.queue.shift()!).catch(() => { if (!this.stopped) this.failed(); })
+      void this.write(this.queue.shift()!).catch(error => { if (!this.stopped) this.failed(error); })
         .finally(() => { this.inFlight--; this.flush(); });
     }
   }

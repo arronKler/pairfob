@@ -53,6 +53,21 @@ int main(void) {
             if (encodes!=1 || proofAge!=UINT64_MAX || !needsKeyframe) return 3;
             lastEvidence=hostNow(); checkCapture();
             if (encodes!=2 || needsKeyframe) return 4;
+            // Legacy viewers only see progress from new frames. Each repeat must use
+            // newer native evidence, including when a recovery keyframe is requested.
+            observationToken = 0;
+            lastEncoded = hostNow()-45;
+            requestKeyframe();
+            if (encodes!=2 || !needsKeyframe) return 5;
+            nextImage = makeImage();
+            requestKeyframe();
+            if (encodes!=3 || needsKeyframe) return 6;
+            CVPixelBufferRelease(nextImage); nextImage=NULL;
+            requestKeyframe();
+            if (encodes!=3 || !needsKeyframe) return 7;
+            lastEvidence = hostNow(); // native idle callback with a new display time
+            requestKeyframe();
+            if (encodes!=4 || needsKeyframe) return 8;
             CVPixelBufferRelease(latest);
         }
     }

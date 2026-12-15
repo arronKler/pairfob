@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { resetBoardTestDOM } from "../../../test-support/dom";
 import { setLang } from "../../lib/i18n";
+import { applyOriginConfig, noteP2PAttempt, setNetworkMode } from "../connection/connection-store";
 import { ProtocolError } from "../../lib/protocol/errors";
 import { connectionDiagnostics } from "../../lib/protocol/connection-diagnostics";
 import type { LiveSession } from "../../lib/protocol/client";
@@ -118,17 +119,30 @@ test("shows the opened file and a save action", async () => {
   expect(document.body.textContent).toContain("只使用 P2P 直连");
 });
 
-test("a relay rejection is shown as the P2P requirement", async () => {
-  const session = {
-    workspaceDownloadOpen: async () => { throw new ProtocolError("p2p_required"); },
-    workspaceDownloadRead: async () => { throw new Error("unreachable"); },
-    workspaceDownloadClose: async () => ({ handle, closed: true as const }),
-  } as unknown as LiveSession;
-  render(session);
-  await act(async () => { await pause(); });
-  expect(document.body.textContent).toContain("文件下载需要 P2P 直连");
-  expect(document.body.textContent).toContain("重试");
-  expect(connectionDiagnostics().some((record) => record.event === "download_refused" && record.code === "p2p_required")).toBe(true);
+test("a relay rejection is shown as the P2P requirement with actionable diagnostics", async () => {
+  applyOriginConfig({ protocol: 2, p2p: true });
+  setNetworkMode("auto");
+  noteP2PAttempt({
+    result: "failed",
+    extra: "channel_timeout",
+    candidates: { host: 1, srflx: 0, relay: 0 },
+  });
+  try {
+    const session = {
+      workspaceDownloadOpen: async () => { throw new ProtocolError("p2p_required"); },
+      workspaceDownloadRead: async () => { throw new Error("unreachable"); },
+      workspaceDownloadClose: async () => ({ handle, closed: true as const }),
+    } as unknown as LiveSession;
+    render(session);
+    await act(async () => { await pause(); });
+    expect(document.body.textContent).toContain("文件下载需要 P2P 直连");
+    expect(document.body.textContent).toContain("UDP/STUN 被拦截");
+    expect(document.body.textContent).toContain("重试");
+    expect(connectionDiagnostics().some((record) => record.event === "download_refused" && record.code === "p2p_required")).toBe(true);
+  } finally {
+    noteP2PAttempt(null);
+    applyOriginConfig({ protocol: 2, p2p: false });
+  }
 });
 
 test("closing the sheet releases the daemon handle", async () => {

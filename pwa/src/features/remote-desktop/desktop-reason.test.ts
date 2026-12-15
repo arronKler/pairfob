@@ -89,6 +89,10 @@ describe("isAutoRetryableDesktopError", () => {
     expect(isAutoRetryableDesktopError("the desktop is already in use", "conflict")).toBeFalse();
     expect(isAutoRetryableDesktopError("not supported", "unsupported")).toBeFalse();
     expect(isAutoRetryableDesktopError("bad params", "invalid_argument")).toBeFalse();
+    expect(isAutoRetryableDesktopError("Desktop disconnected", "unconfirmed_end")).toBeFalse();
+
+    expect(isAutoRetryableDesktopError("desktop session is unavailable", "forbidden")).toBeFalse();
+    expect(isAutoRetryableDesktopError("desktop session end is unconfirmed", "unknown_outcome")).toBeFalse();
 
     const nonRetryableReasons = [
       "[reason:locked] desktop session is closed",
@@ -123,6 +127,5 @@ describe("isAutoRetryableDesktopError", () => {
     expect(isAutoRetryableDesktopError("Desktop disconnected. You can connect again.", "disconnected")).toBeTrue();
     expect(isAutoRetryableDesktopError("Desktop disconnected. You can connect again.", "failed")).toBeTrue();
     expect(isAutoRetryableDesktopError("transient timeout")).toBeTrue();
-    expect(isAutoRetryableDesktopError("peer connection lost", "forbidden")).toBeTrue();
   });
 });

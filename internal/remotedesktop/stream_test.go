@@ -101,7 +101,7 @@ func TestVideoFeedbackRequestKeyframeBypassesThrottle(t *testing.T) {
 	if len(f.keyframes) != 0 {
 		t.Fatal("expected observation keyframe throttle")
 	}
-	v.resetKeyframe()
+	v.reconnected()
 	v.observe(now.Add(150*time.Millisecond), false, true, f)
 	select {
 	case <-f.keyframes:
@@ -148,5 +148,27 @@ func TestLocalStreamCloseReasonAndCancelledAnswer(t *testing.T) {
 	cancel()
 	if _, err := p.answer(ctx); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled answer = %v, want context.Canceled", err)
+	}
+}
+
+func TestEventValidSupportsKeyDownAndKeyUp(t *testing.T) {
+	cases := []struct {
+		name string
+		ev   Event
+		want bool
+	}{
+		{name: "key", ev: Event{Kind: "key", Code: "KeyA", Modifiers: 8}, want: true},
+		{name: "keydown", ev: Event{Kind: "keydown", Code: "ShiftLeft", Modifiers: 1}, want: true},
+		{name: "keyup", ev: Event{Kind: "keyup", Code: "KeyW", Modifiers: 0}, want: true},
+		{name: "keydown_missing_code", ev: Event{Kind: "keydown", Modifiers: 1}, want: false},
+		{name: "keyup_bad_mods", ev: Event{Kind: "keyup", Code: "KeyA", Modifiers: 16}, want: false},
+		{name: "keydown_invalid_utf8", ev: Event{Kind: "keydown", Code: "KeyA", Text: string([]byte{0xff})}, want: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.ev.Valid(); got != tc.want {
+				t.Fatalf("Valid() = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }

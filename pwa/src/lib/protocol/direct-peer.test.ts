@@ -1,15 +1,18 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { connectionDiagnostics } from "./connection-diagnostics.ts";
 import {
   DIRECT_ICE_LOCAL_MS,
   DIRECT_ICE_SETTLE_MS,
   DirectError,
+  createDirectOffer,
   directFailureDiagnostic,
   parseDirectAnswer,
   parseDirectRestartAnswer,
+  summarizeDirectCandidates,
   waitForDirectICE,
 } from "./direct-peer.ts";
 import { ProtocolError } from "./errors.ts";
+import { setOriginIceServers } from "./ice-servers.ts";
 
 class FakeICEPeer {
   iceGatheringState: RTCIceGatheringState = "gathering";
@@ -100,6 +103,16 @@ describe("direct ICE gathering", () => {
   test("uses already gathered candidates when STUN gathering does not finish", async () => {
     const peer = new FakeICEPeer("v=0\r\na=candidate:1 1 UDP 1 192.0.2.1 5000 typ host\r\n");
     await expect(waitForDirectICE(peer as unknown as RTCPeerConnection, undefined, 5)).resolves.toBe("partial");
+  });
+
+  test("a restarted offer can precede the browser's new gathering event", async () => {
+    const peer = Object.assign(new FakeICEPeer(), { currentRemoteDescription: { type: "answer" } });
+    peer.iceGatheringState = "complete";
+    const waiting = waitForDirectICE(peer as unknown as RTCPeerConnection, undefined, 100);
+    peer.iceGatheringState = "gathering";
+    peer.gather("host");
+    peer.complete();
+    await expect(waiting).resolves.toBe("complete");
   });
 
   test("prefers a completed candidate set", async () => {
@@ -195,5 +208,74 @@ describe("direct ICE gathering", () => {
     peer.complete();
     const error = await waiting.catch((caught) => caught);
     expect(directFailureDiagnostic(error)).toBe("ice_failed");
+    expect((error as DirectError).candidates).toEqual({ host: 0, srflx: 0, relay: 0 });
+  });
+
+  test("summarizes gathered candidate kinds without retaining IPs or SDP", () => {
+    const sdp = [
+      "v=0",
+      "a=candidate:1 1 UDP 2122260223 192.0.2.10 5000 typ host",
+      "a=candidate:2 1 UDP 2122194687 198.51.100.1 5001 typ host",
+      "a=candidate:3 1 UDP 1686052607 203.0.113.5 6000 typ srflx raddr 192.0.2.10 rport 5000",
+      "a=candidate:4 1 UDP 41885439 203.0.113.9 3478 typ relay raddr 203.0.113.5 rport 6000",
+    ].join("\r\n");
+    expect(summarizeDirectCandidates(sdp)).toEqual({ host: 2, srflx: 1, relay: 1 });
+    expect(summarizeDirectCandidates(undefined)).toEqual({ host: 0, srflx: 0, relay: 0 });
+  });
+});
+
+describe("createDirectOffer ICE config", () => {
+  const originalRTC = globalThis.RTCPeerConnection;
+
+  afterEach(() => {
+    setOriginIceServers(undefined);
+    if (originalRTC === undefined) delete (globalThis as { RTCPeerConnection?: unknown }).RTCPeerConnection;
+    else globalThis.RTCPeerConnection = originalRTC;
+  });
+
+  test("passes directIceServers() (default and origin-supplied) to RTCPeerConnection", async () => {
+    const seenConfigs: RTCConfiguration[] = [];
+    class FakeOfferPeer extends FakeICEPeer {
+      constructor(config: RTCConfiguration) {
+        super("v=0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n");
+        seenConfigs.push(config);
+      }
+      createDataChannel() {
+        return { close() {}, addEventListener() {}, removeEventListener() {} } as unknown as RTCDataChannel;
+      }
+      async createOffer() {
+        return { type: "offer", sdp: this.localDescription!.sdp } as RTCSessionDescriptionInit;
+      }
+      async setLocalDescription(desc: RTCSessionDescriptionInit) {
+        this.localDescription = { type: "offer", sdp: desc.sdp!, toJSON: () => desc } as RTCSessionDescription;
+        this.gather("host");
+        this.gather("srflx");
+        this.complete();
+      }
+      close() {}
+    }
+    globalThis.RTCPeerConnection = FakeOfferPeer as unknown as typeof RTCPeerConnection;
+
+    const offer1 = await createDirectOffer();
+    expect(seenConfigs[0]?.iceServers).toEqual([
+      { urls: "stun:stun.cloudflare.com:3478" },
+      { urls: "stun:stun.l.google.com:19302" },
+    ]);
+    expect(offer1.candidates).toEqual({ host: 1, srflx: 1, relay: 0 });
+    offer1.close();
+
+    setOriginIceServers([{ urls: "turn:turn.example.com:3478", username: "u", credential: "p" }]);
+    const offer2 = await createDirectOffer();
+    expect(seenConfigs[1]?.iceServers).toEqual([
+      { urls: "turn:turn.example.com:3478", username: "u", credential: "p" },
+    ]);
+    offer2.close();
+  });
+
+  test("throws unsupported when RTCPeerConnection is unavailable", async () => {
+    delete (globalThis as { RTCPeerConnection?: unknown }).RTCPeerConnection;
+    const error = await createDirectOffer().catch((caught) => caught);
+    expect(error).toBeInstanceOf(DirectError);
+    expect(directFailureDiagnostic(error)).toBe("unsupported");
   });
 });

@@ -8,8 +8,11 @@ export type DesktopEvent =
   | { kind: "down" | "up"; x: number; y: number; button: "left" | "right" | "middle" }
   | { kind: "scroll"; x: number; y: number; dx: number; dy: number }
   | { kind: "key"; code: string; modifiers: number }
+  | { kind: "keydown" | "keyup"; code: string; modifiers: number; text?: string }
   | { kind: "text"; text: string }
   | { kind: "release" };
+
+export const MAX_DESKTOP_CLIPBOARD_BYTES = 256 * 1024;
 
 export type DesktopObservation = { rtp_time: number; healthy: boolean; encode_ms?: number };
 
@@ -30,10 +33,23 @@ type DesktopTransport = {
 
 const closing = new WeakMap<DesktopTransport, Promise<unknown>>();
 
+// The random prefix belongs to one authenticated direct transport. Its counter
+// lets the host reject stale opens without keeping every past operation ID.
+const openIDs = new WeakMap<DesktopTransport, { prefix: string; next: bigint }>();
+
+function nextDesktopID(transport: DesktopTransport): string {
+  let ids = openIDs.get(transport);
+  if (!ids) {
+    ids = { prefix: "op_rd1_" + createOperationID().slice(3), next: 1n };
+    openIDs.set(transport, ids);
+  }
+  return ids.prefix + "_" + ids.next++;
+}
+
 export function bindDesktop(current: () => DesktopTransport | null) {
   const transport = current();
   if (transport?.kind !== "p2p") throw new ProtocolError("p2p_required");
-  const id = createOperationID();
+  const id = nextDesktopID(transport);
   let sequence = 0;
   let opened = false, closed = false;
   const rpc = async (op: string, params: object, timeout: number) => {
@@ -59,6 +75,25 @@ export function bindDesktop(current: () => DesktopTransport | null) {
       sequence++;
       return rpc("DesktopInput", { desktop_id: id, sequence, operation_id: id + "_" + sequence, event }, 2000);
     },
+    async restart(sdp: string) {
+      if (closed) throw new ProtocolError("disconnected");
+      const result = await rpc("DesktopRestart", { desktop_id: id, sdp }, 3500);
+      if (!isRecord(result) || typeof result.sdp !== "string") throw new ProtocolError("bad_response");
+      return { sdp: result.sdp };
+    },
+    async clipboardRead(): Promise<string> {
+      if (closed) throw new ProtocolError("disconnected");
+      const result = await rpc("DesktopClipboardRead", { desktop_id: id }, 5000);
+      if (!isRecord(result) || typeof result.text !== "string") throw new ProtocolError("bad_response");
+      return result.text;
+    },
+    async clipboardWrite(text: string): Promise<void> {
+      if (closed) throw new ProtocolError("disconnected");
+      if (new TextEncoder().encode(text).length > MAX_DESKTOP_CLIPBOARD_BYTES) {
+        throw new ProtocolError("too_large", "clipboard text exceeds 256 KiB");
+      }
+      await rpc("DesktopClipboardWrite", { desktop_id: id, operation_id: createOperationID(), text }, 5000);
+    },
     async close() {
       if (closed) return;
       closed = true;
@@ -69,4 +104,12 @@ export function bindDesktop(current: () => DesktopTransport | null) {
     },
   };
 }
-export type DesktopRPC = ReturnType<typeof bindDesktop>;
+export type DesktopRPC = {
+  open(sdp: string, control: boolean, audio: boolean, quality: DesktopQuality): Promise<{ sdp: string; display: string }>;
+  ping(observe?: boolean, keyframe?: boolean): Promise<DesktopObservation | undefined | void>;
+  input(event: DesktopEvent): Promise<unknown>;
+  close(): Promise<void>;
+  restart?(sdp: string): Promise<{ sdp: string }>;
+  clipboardRead?(): Promise<string>;
+  clipboardWrite?(text: string): Promise<void>;
+};

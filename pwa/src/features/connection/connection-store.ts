@@ -3,7 +3,12 @@ import { clientWsURL, type OriginConfig } from "../../lib/origin-config";
 import { NETWORK_MODE_KEY, parseNetworkMode, persistNetworkMode, type NetworkMode } from "../../lib/network-mode";
 import { parseNotificationTarget, type NotificationTarget } from "../../lib/notification-target";
 import type { MuxProtocol } from "../../lib/protocol/mux";
-import type { FinishedP2PAttemptObservation } from "../../lib/protocol/client";
+import type {
+  DirectCandidateSummary,
+  DirectFailureDiagnostic,
+  FinishedP2PAttemptObservation,
+} from "../../lib/protocol/client";
+import { setOriginIceServers } from "../../lib/protocol/ice-servers";
 import { relayOrigin } from "../../lib/runtime-config";
 import { batch, createDomain, detach, immutableCopy } from "../../shared/model/domain-store";
 import { composeTransaction } from "../../shared/model/compose-transaction";
@@ -46,6 +51,10 @@ export type ConnectionRecord = {
   networkMode: NetworkMode;
   /** Last finished P2P attempt for the settings path card. Cancelled attempts are ignored. */
   lastP2PAttempt: FinishedP2PAttemptObservation | null;
+  /** Latest P2P failure diagnostic (`null` once P2P connects or on retirement). */
+  lastP2PFailure: DirectFailureDiagnostic | null;
+  /** Gathered ICE candidate type counts (`host`/`srflx`/`relay`) without SDP or IPs. */
+  lastP2PCandidates: DirectCandidateSummary | null;
   /** A user-requested transport change is negotiating or reconnecting. */
   transportSwitching: boolean;
   /**
@@ -76,6 +85,8 @@ export function initialConnection(): ConnectionRecord {
     sessionTransport: "relay",
     networkMode: "auto",
     lastP2PAttempt: null,
+    lastP2PFailure: null,
+    lastP2PCandidates: null,
     transportSwitching: false,
     connectFailure: "",
     retryingUnreachable: false,
@@ -134,7 +145,8 @@ export function setBootBlocked(blocked: BootBlock | null): void {
 }
 
 /** Adopt the origin configuration resolved during boot. */
-export function applyOriginConfig(config: Pick<OriginConfig, "protocol" | "p2p">): void {
+export function applyOriginConfig(config: Pick<OriginConfig, "protocol" | "p2p" | "iceServers">): void {
+  setOriginIceServers(config.iceServers);
   write((record) => {
     record.originProtocol = config.protocol;
     record.p2pEnabled = config.p2p;
@@ -256,10 +268,64 @@ export function noteRelayRtt(ms: number | null): void {
   });
 }
 
+const VALID_DIRECT_FAILURES = new Set<DirectFailureDiagnostic>([
+  "unsupported", "unavailable", "cancelled", "offer", "ice_timeout", "ice_failed",
+  "signal", "answer", "channel_timeout", "channel_failed", "handshake", "commit", "probe", "unknown",
+]);
+
+function normalizeCandidateCount(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.round(value) : 0;
+}
+
+function sanitizeCandidateSummary(candidates: DirectCandidateSummary | null | undefined): DirectCandidateSummary | null {
+  if (!candidates || typeof candidates !== "object") return null;
+  return {
+    host: normalizeCandidateCount(candidates.host),
+    srflx: normalizeCandidateCount(candidates.srflx),
+    relay: normalizeCandidateCount(candidates.relay),
+  };
+}
+
+function normalizeFailureDiagnostic(value: unknown): DirectFailureDiagnostic {
+  return typeof value === "string" && VALID_DIRECT_FAILURES.has(value as DirectFailureDiagnostic)
+    ? value as DirectFailureDiagnostic
+    : "unknown";
+}
+
 export function noteP2PAttempt(attempt: FinishedP2PAttemptObservation | null): void {
   write((record) => {
     record.lastP2PAttempt = attempt ? detach(attempt) : null;
+    if (!attempt) {
+      record.lastP2PFailure = null;
+      record.lastP2PCandidates = null;
+      return;
+    }
+    record.lastP2PCandidates = sanitizeCandidateSummary(attempt.candidates);
+    record.lastP2PFailure = attempt.result === "failed"
+      ? normalizeFailureDiagnostic(attempt.extra)
+      : null;
   });
+}
+
+export function noteP2PFailure(
+  diagnostic: DirectFailureDiagnostic | null,
+  candidates?: DirectCandidateSummary | null,
+): void {
+  write((record) => {
+    record.lastP2PFailure = diagnostic === null ? null : normalizeFailureDiagnostic(diagnostic);
+    if (candidates !== undefined) {
+      record.lastP2PCandidates = sanitizeCandidateSummary(candidates);
+    }
+  });
+}
+
+export function lastP2PFailure(): DirectFailureDiagnostic | null {
+  return read().lastP2PFailure;
+}
+
+export function lastP2PCandidates(): DirectCandidateSummary | null {
+  const candidates = read().lastP2PCandidates;
+  return candidates ? { ...candidates } : null;
 }
 
 export function setNetworkMode(mode: NetworkMode): void {

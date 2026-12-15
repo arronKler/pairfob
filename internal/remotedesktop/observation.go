@@ -59,9 +59,12 @@ func (v *videoObservation) observe(now time.Time, observe, keyframe bool, feedba
 	return out
 }
 
-func (v *videoObservation) resetKeyframe() {
+// A pre-disconnect native answer cannot establish post-reconnect freshness.
+func (v *videoObservation) reconnected() {
 	v.mu.Lock()
 	v.lastKey = time.Time{}
+	v.expires = time.Time{}
+	clear(v.questions[:])
 	v.mu.Unlock()
 }
 

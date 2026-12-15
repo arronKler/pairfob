@@ -77,7 +77,8 @@ type pairingSlot struct {
 }
 
 type sess struct {
-	desktopOpens     map[string]bool
+	desktopOpens     desktopOpenHistory
+	desktopEnded     desktopEndedLog
 	routeID          [16]byte
 	deviceID         string
 	link             mux.Conn
@@ -155,7 +156,6 @@ type Engine struct {
 	Desktop           remotedesktop.Host
 	desktop           *desktopSlot
 	desktopPreempting bool
-	desktopEnded      desktopEndedLog
 	Updater           Updater
 	Machines          MachineLinker
 	Build             string // Immutable running binary version, set before serving sessions.

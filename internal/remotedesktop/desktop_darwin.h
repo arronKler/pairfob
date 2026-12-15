@@ -17,3 +17,5 @@ void PFStartCapture(SCDisplay *display, NSString *quality, BOOL audio, void (^re
 BOOL PFPrepareAudio(void);
 void PFAudioFrame(CMSampleBufferRef sample);
 NSString *PFDisplayUUID(NSScreen *screen);
+int pfClipboardRead(const char *name, char **outText, size_t *outLen, size_t maxBytes);
+int pfClipboardWrite(const char *name, const char *text, size_t len, size_t maxBytes);

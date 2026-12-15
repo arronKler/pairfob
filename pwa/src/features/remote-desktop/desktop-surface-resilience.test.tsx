@@ -1,6 +1,6 @@
 import { happy, resetBoardTestDOM } from "../../../test-support/dom";
 import { renderReact, unmountReact } from "../../../test-support/react-harness";
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { act } from "react";
 import { appRoot } from "../../app/dom-root";
 import { setLang, t } from "../../lib/i18n";
@@ -130,24 +130,28 @@ function installPointerMatchMedia(): void {
 }
 
 function createFakeSession(ctrl: MockSessionCtrl): LiveSession {
-  const desktop = (): DesktopRPC => ({
-    async open(_sdp, control, audio, quality) {
-      ctrl.openCalls.push({ control, audio, quality });
-      if (ctrl.failNextOpen) {
-        const err = ctrl.failNextOpen;
-        ctrl.failNextOpen = null;
-        throw err;
-      }
-      return { sdp: "v=0\r\n", display: "Built-in Retina 16\"" };
-    },
-    async ping() {
-      const nextErr = ctrl.pingFailures?.shift();
-      if (nextErr) throw nextErr;
-      return ctrl.observation;
-    },
-    async input(event) { ctrl.inputEvents.push(event); },
-    async close() { ctrl.closeCalls += 1; },
-  });
+  const desktop = (): DesktopRPC => {
+    let closed = false;
+    return {
+      async open(_sdp, control, audio, quality) {
+        ctrl.openCalls.push({ control, audio, quality });
+        if (ctrl.failNextOpen) {
+          const err = ctrl.failNextOpen;
+          ctrl.failNextOpen = null;
+          throw err;
+        }
+        return { sdp: "v=0\r\n", display: "Built-in Retina 16\"" };
+      },
+      async ping() {
+        if (closed) throw new ProtocolError("forbidden", "desktop session closed normally");
+        const nextErr = ctrl.pingFailures?.shift();
+        if (nextErr) throw nextErr;
+        return ctrl.observation;
+      },
+      async input(event) { ctrl.inputEvents.push(event); },
+      async close() { closed = true; ctrl.closeCalls += 1; },
+    };
+  };
   return {
     desktop,
     isConnected: () => true,
@@ -238,17 +242,17 @@ test("kicked error stops cleanly in disconnected with takeover copy and does NOT
     closeCalls: 0,
     failNextOpen: null,
     observation: { rtp_time: 101, healthy: true },
-    pingFailures: [new ProtocolError("kicked", "desktop session taken over by another window")],
+    pingFailures: [],
   };
   seedConnectedP2P(ctrl);
 
   await act(async () => {
     renderReact(<DesktopScreen onBack={() => {}} />);
-    await new Promise((done) => setTimeout(done, 25));
   });
   expect(getDesktopLive()).toBeTrue();
   expect(ctrl.openCalls).toHaveLength(1);
 
+  ctrl.pingFailures!.push(new ProtocolError("kicked", "desktop session taken over by another window"));
   // Wait for heartbeat ping (1000ms) to trigger kicked error, plus past 800ms auto-reconnect delay
   await act(async () => {
     const deadline = Date.now() + 2400;
@@ -263,6 +267,9 @@ test("kicked error stops cleanly in disconnected with takeover copy and does NOT
   expect(appRoot().querySelector(".rd-state-title")?.textContent).toBe(t("desktop.reason.kickedTitle"));
   expect(appRoot().querySelector(".rd-state-sub")?.textContent).toBe(t("desktop.reason.kickedSub"));
   expect(appRoot().querySelector("details.recovery-console")).toBeNull();
+  await act(async () => { setSessionTransport("relay"); });
+  await act(async () => { setSessionTransport("p2p"); window.dispatchEvent(new happy.Event("online") as unknown as Event); });
+  expect(ctrl.openCalls).toHaveLength(1);
   const takeOverBtn = appRoot().querySelector<HTMLButtonElement>(".rd-state-actions .btn-primary");
   expect(takeOverBtn?.textContent).toBe(t("desktop.takeOver"));
 });
@@ -478,4 +485,104 @@ test("phone landscape HUD exposes quality/mode popover, diagnostics trigger, and
   expect(collapsedHud.querySelector(`button[aria-label="${t("desktop.stats")}"]`)).not.toBeNull();
   expect(collapsedHud.querySelector(`button[aria-label="${t("desktop.qualityAudio")}"]`)).not.toBeNull();
   expect(collapsedHud.querySelector(".rd-fp-attn .rd-attn-pill")?.textContent).toBe(t("desktop.attention", { count: 2 }));
+});
+
+test("a narrow landscape mouse window keeps Back and Disconnect reachable", async () => {
+  installFakeWebRTC({});
+  happy.happyDOM.setWindowSize({ width: 690, height: 410 });
+  const ctrl: MockSessionCtrl = {
+    openCalls: [], inputEvents: [], closeCalls: 0, failNextOpen: null,
+    observation: { rtp_time: 101, healthy: true },
+  };
+  seedConnectedP2P(ctrl);
+  let backs = 0;
+  await act(async () => { renderReact(<DesktopScreen onBack={() => { backs++; }} />); });
+  const header = appRoot().querySelector(".rd-topbar")!;
+  expect(appRoot().querySelector(".rd-floating-hud")).toBeNull();
+  act(() => header.querySelector<HTMLButtonElement>(`[aria-label="${t("desktop.back")}"]`)!.click());
+  expect(backs).toBe(1);
+  act(() => header.querySelector<HTMLButtonElement>(`[aria-label="${t("desktop.disconnect")}"]`)!.click());
+  expect(ctrl.closeCalls).toBe(1);
+  expect(getDesktopLive()).toBeFalse();
+});
+
+test("brief playback followed by freezing exhausts four automatic retries until manual reconnect", async () => {
+  const frames: { cb?: VideoFrameRequestCallback } = {};
+  installFakeWebRTC(frames);
+  const ctrl: MockSessionCtrl = {
+    openCalls: [], inputEvents: [], closeCalls: 0, failNextOpen: null,
+    observation: { rtp_time: 101, healthy: false },
+  };
+  seedConnectedP2P(ctrl);
+  let now = 100;
+  let heartbeat: () => void = () => { throw new Error("missing desktop heartbeat"); };
+  const clock = spyOn(performance, "now").mockImplementation(() => now);
+  const interval = spyOn(window, "setInterval").mockImplementation((callback: () => void) => {
+    heartbeat = callback;
+    return 1;
+  });
+  let checkStability: (() => void) | undefined;
+  const nativeTimeout = window.setTimeout.bind(window);
+  const timeout = spyOn(window, "setTimeout").mockImplementation(((fn: () => void, ms: number, ...args: unknown[]) => {
+    if (ms === 1000) checkStability = fn;
+    if ([800, 1000, 1500, 2500, 4000].includes(ms)) return 999899;
+    return nativeTimeout(fn, ms, ...args);
+  }) as typeof window.setTimeout);
+  const visibility = (hidden: boolean) => {
+    Object.defineProperty(document, "hidden", { configurable: true, value: hidden });
+    document.dispatchEvent(new happy.Event("visibilitychange") as unknown as Event);
+  };
+  const online = () => window.dispatchEvent(new happy.Event("online") as unknown as Event);
+  try {
+    await act(async () => { renderReact(<DesktopScreen />); });
+    for (let attempt = 1; attempt <= 5; attempt++) {
+      expect(ctrl.openCalls).toHaveLength(attempt);
+      expect(getDesktopLive()).toBeTrue();
+      now += 7000;
+      await act(async () => { heartbeat(); });
+      expect(getDesktopLive()).toBeFalse();
+      if (attempt < 5) {
+        expect(appRoot().querySelector(".rd-state-sub")?.textContent).toBe(
+          t("desktop.reconnectingSub", { attempt, max: 4 }),
+        );
+        if (attempt === 2) {
+          await act(async () => { visibility(true); });
+          await act(async () => { visibility(false); });
+        } else {
+          await act(async () => { online(); online(); });
+        }
+      }
+    }
+    await act(async () => { online(); visibility(true); });
+    await act(async () => { visibility(false); setSessionTransport("relay"); });
+    await act(async () => { setSessionTransport("p2p"); });
+    expect(ctrl.openCalls).toHaveLength(5);
+    const retry = appRoot().querySelector<HTMLButtonElement>(".rd-state-actions .btn-primary")!;
+    expect(retry.textContent).toBe(t("desktop.reconnect"));
+    await act(async () => { retry.click(); });
+    expect(ctrl.openCalls).toHaveLength(6);
+    now += 7000;
+    await act(async () => { heartbeat(); });
+    expect(appRoot().querySelector(".rd-state-sub")?.textContent).toBe(
+      t("desktop.reconnectingSub", { attempt: 1, max: 4 }),
+    );
+    await act(async () => { online(); });
+    expect(ctrl.openCalls).toHaveLength(7);
+    ctrl.observation.healthy = true;
+    for (let second = 0; second < 10; second++) {
+      now += 1000;
+      await act(async () => { heartbeat(); });
+      await act(async () => { checkStability!(); });
+    }
+    // The recovered, static desktop has now presented matching proof for ten seconds.
+    now += 7000;
+    await act(async () => { heartbeat(); });
+    expect(appRoot().querySelector(".rd-state-sub")?.textContent).toBe(
+      t("desktop.reconnectingSub", { attempt: 1, max: 4 }),
+    );
+  } finally {
+    timeout.mockRestore();
+    interval.mockRestore();
+    clock.mockRestore();
+  }
 });

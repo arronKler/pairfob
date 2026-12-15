@@ -1,10 +1,26 @@
 #import "desktop_darwin.h"
 
 static uint8_t held;
+static uint64_t heldKeys[4];
 static CGPoint lastPoint;
 static CGPoint lastClick;
 static int lastButton = -1, clickCount;
 static NSTimeInterval lastClickTime;
+
+static void setKeyHeld(CGKeyCode kc, BOOL down) {
+    if (kc >= 256) return;
+    if (down) heldKeys[kc >> 6] |= (1ULL << (kc & 63));
+    else heldKeys[kc >> 6] &= ~(1ULL << (kc & 63));
+}
+
+static void postKeyboardEvent(CGKeyCode kc, BOOL keyDown, CGEventFlags flags, NSUInteger len, const UniChar *chars) {
+    CGEventRef e = CGEventCreateKeyboardEvent(NULL, kc, keyDown);
+    if (!e) return;
+    CGEventSetFlags(e, flags);
+    if (len) CGEventKeyboardSetUnicodeString(e, len, chars);
+    CGEventPost(kCGHIDEventTap, e);
+    CFRelease(e);
+}
 
 void PFReleaseButtons(void) {
     CGEventType ups[] = {kCGEventLeftMouseUp, kCGEventRightMouseUp, kCGEventOtherMouseUp};
@@ -14,6 +30,15 @@ void PFReleaseButtons(void) {
         if (e) { CGEventPost(kCGHIDEventTap, e); CFRelease(e); }
     }
     held = 0;
+    for (int word = 0; word < 4; word++) {
+        uint64_t mask = heldKeys[word];
+        if (!mask) continue;
+        for (int bit = 0; bit < 64; bit++) {
+            if (!(mask & (1ULL << bit))) continue;
+            postKeyboardEvent((CGKeyCode)(word * 64 + bit), false, 0, 0, NULL);
+        }
+        heldKeys[word] = 0;
+    }
 }
 
 static NSDictionary *keyMap(void) {
@@ -27,7 +52,9 @@ static NSDictionary *keyMap(void) {
         @"BracketLeft":@33,@"KeyI":@34,@"KeyP":@35,@"Enter":@36,@"KeyL":@37,@"KeyJ":@38,
         @"Quote":@39,@"KeyK":@40,@"Semicolon":@41,@"Backslash":@42,@"Comma":@43,@"Slash":@44,
         @"KeyN":@45,@"KeyM":@46,@"Period":@47,@"Tab":@48,@"Space":@49,@"Backquote":@50,
-        @"Backspace":@51,@"Escape":@53,@"Home":@115,@"PageUp":@116,@"Delete":@117,@"End":@119,
+        @"Backspace":@51,@"Escape":@53,@"MetaRight":@54,@"MetaLeft":@55,@"ShiftLeft":@56,
+        @"CapsLock":@57,@"AltLeft":@58,@"ControlLeft":@59,@"ShiftRight":@60,@"AltRight":@61,
+        @"ControlRight":@62,@"Home":@115,@"PageUp":@116,@"Delete":@117,@"End":@119,
         @"PageDown":@121,@"ArrowLeft":@123,@"ArrowRight":@124,@"ArrowDown":@125,@"ArrowUp":@126,
         @"F1":@122,@"F2":@120,@"F3":@99,@"F4":@118,@"F5":@96,@"F6":@97,
         @"F7":@98,@"F8":@100,@"F9":@101,@"F10":@109,@"F11":@103,@"F12":@111
@@ -39,10 +66,16 @@ void PFInput(NSDictionary *p, CGRect bounds) {
     NSString *kind = p[@"kind"];
     if ([kind isEqual:@"release"]) { PFReleaseButtons(); return; }
     if (!AXIsProcessTrusted()) { PFStop(@"Accessibility permission was revoked"); return; }
-    if ([kind isEqual:@"text"] || [kind isEqual:@"key"]) {
+    BOOL isKeyDown = [kind isEqual:@"keydown"];
+    BOOL isKeyUp = [kind isEqual:@"keyup"];
+    if ([kind isEqual:@"text"] || [kind isEqual:@"key"] || isKeyDown || isKeyUp) {
         NSString *s = p[@"text"];
         NSNumber *code = keyMap()[p[@"code"] ?: @""];
-        if (!s && !code) return;
+        if (isKeyDown || isKeyUp) {
+            if (!code) return;
+        } else if (!s && !code) {
+            return;
+        }
         NSUInteger len = s.length;
         if (len > 4096) return;
         UniChar chars[4096];
@@ -50,13 +83,15 @@ void PFInput(NSDictionary *p, CGRect bounds) {
         int mods = [p[@"modifiers"] intValue];
         CGEventFlags flags = ((mods & 1) ? kCGEventFlagMaskShift : 0) | ((mods & 2) ? kCGEventFlagMaskControl : 0)
             | ((mods & 4) ? kCGEventFlagMaskAlternate : 0) | ((mods & 8) ? kCGEventFlagMaskCommand : 0);
-        for (int i = 0; i < 2; i++) {
-            CGEventRef e = CGEventCreateKeyboardEvent(NULL, code.unsignedShortValue, i == 0);
-            if (!e) continue;
-            CGEventSetFlags(e, flags);
-            if (len) CGEventKeyboardSetUnicodeString(e, len, chars);
-            CGEventPost(kCGHIDEventTap, e); CFRelease(e);
+        CGKeyCode kc = code ? code.unsignedShortValue : 0;
+        if (isKeyDown || isKeyUp) {
+            setKeyHeld(kc, isKeyDown);
+            postKeyboardEvent(kc, isKeyDown, flags, len, chars);
+            return;
         }
+        if (code) setKeyHeld(kc, NO);
+        postKeyboardEvent(kc, true, flags, len, chars);
+        postKeyboardEvent(kc, false, flags, len, chars);
         return;
     }
     lastPoint = CGPointMake(bounds.origin.x + [p[@"x"] doubleValue] * (bounds.size.width - 1),

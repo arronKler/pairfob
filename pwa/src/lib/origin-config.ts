@@ -1,11 +1,12 @@
 import { t } from "./i18n.ts";
 import { ProtocolError } from "./protocol/errors.ts";
+import { parseOriginIceServers } from "./protocol/ice-servers.ts";
 import type { MuxProtocol } from "./protocol/mux.ts";
 import { fetchWithTimeout, type FetchLike } from "./request-timeout.ts";
 import { relayOrigin, relayURLFor, webSocketURLFor } from "./runtime-config.ts";
 
 export type { MuxProtocol };
-export type OriginConfig = { protocol: MuxProtocol; build: string; p2p: boolean };
+export type OriginConfig = { protocol: MuxProtocol; build: string; p2p: boolean; iceServers?: RTCIceServer[] };
 
 export function parseOriginConfig(value: unknown): OriginConfig {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
@@ -21,7 +22,13 @@ export function parseOriginConfig(value: unknown): OriginConfig {
   if (record.p2p !== undefined && typeof record.p2p !== "boolean") {
     throw new ProtocolError("bad_message", t("err.originShape"));
   }
-  return { protocol: record.protocol, build: record.build, p2p: record.p2p === true };
+  const config: OriginConfig = { protocol: record.protocol, build: record.build, p2p: record.p2p === true };
+  if (record.ice_servers !== undefined) {
+    const iceServers = parseOriginIceServers(record.ice_servers);
+    if (!iceServers) throw new ProtocolError("bad_message", t("err.originShape"));
+    if (iceServers.length > 0) config.iceServers = iceServers;
+  }
+  return config;
 }
 
 /** Network failures may recover; invalid origin configuration must remain rejected. */

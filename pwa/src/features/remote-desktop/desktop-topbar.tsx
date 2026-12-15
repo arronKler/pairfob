@@ -1,5 +1,6 @@
 import {
   ChevronLeft,
+  Clipboard,
   Eye,
   Keyboard,
   Maximize2,
@@ -28,7 +29,7 @@ type DesktopTopBarProps = {
   muted: boolean;
   fullscreen: boolean;
   canFullscreen: boolean;
-  phonePortrait: boolean;
+  compact: boolean;
   touchUi: boolean;
   railCollapsed?: boolean;
   attentionCount?: number;
@@ -55,7 +56,7 @@ export function DesktopTopBar({
   muted,
   fullscreen,
   canFullscreen,
-  phonePortrait,
+  compact,
   touchUi,
   railCollapsed,
   attentionCount = 0,
@@ -69,8 +70,8 @@ export function DesktopTopBar({
   onToggleFullscreen,
   onDisconnect,
 }: DesktopTopBarProps) {
-  const showAttention = live && attentionCount > 0 && (phonePortrait || railCollapsed || fullscreen);
-  const chipTitle = phonePortrait ? (displayName || hostName) : (displayName ? `${hostName} · ${displayName}` : hostName);
+  const showAttention = live && attentionCount > 0 && (compact || railCollapsed || fullscreen);
+  const chipTitle = compact ? (displayName || hostName) : (displayName ? `${hostName} · ${displayName}` : hostName);
   const metricText = stalled
     ? t("desktop.stalledChip")
     : rttMs !== undefined
@@ -78,8 +79,8 @@ export function DesktopTopBar({
       : "P2P";
 
   return (
-    <header className={`rd-topbar${fullscreen ? " is-floating" : ""}${phonePortrait ? " is-compact" : ""}`}>
-      {phonePortrait ? (
+    <header className={`rd-topbar${fullscreen ? " is-floating" : ""}${compact ? " is-compact" : ""}`}>
+      {compact ? (
         live && onBack ? (
           <Button className="rd-tb-btn rd-tb-back is-icon" onClick={onBack} aria-label={t("desktop.back")}>
             <ChevronLeft size={20} aria-hidden="true" />
@@ -100,14 +101,14 @@ export function DesktopTopBar({
         )
       )}
 
-      {(!phonePortrait || live) && (
+      {(!compact || live) && (
         <Button
-          className={`rd-host-chip${phonePortrait ? " is-compact" : ""}${activePopover === "stats" ? " is-active" : ""}`}
+          className={`rd-host-chip${compact ? " is-compact" : ""}${activePopover === "stats" ? " is-active" : ""}`}
           onClick={() => onTogglePopover("stats")}
           aria-expanded={activePopover === "stats"}
           title={t("desktop.stats")}
         >
-          {phonePortrait ? (
+          {compact ? (
             <span className={`rd-metric-pill${stalled ? " is-warn" : ""}`}>
               <span className={`rd-status-dot${live ? "" : " is-idle"}`} aria-hidden="true" />
               <span>{metricText}</span>
@@ -124,7 +125,7 @@ export function DesktopTopBar({
         </Button>
       )}
 
-      {live && !phonePortrait && canControl && (
+      {live && !compact && canControl && (
         <SegmentedControl className="rd-mode-seg" aria-label={t("desktop.mode")}>
           <SegmentedOption selected={mode === "view"} onClick={() => onSwitchMode("view")}>
             {t("desktop.modeViewShort")}
@@ -145,7 +146,7 @@ export function DesktopTopBar({
 
       {live && (
         <>
-          {phonePortrait && canControl && (
+          {compact && canControl && (
             <Button
               className={`rd-tb-hit rd-mode-btn${mode === "control" ? " is-active" : ""}`}
               onClick={() => onSwitchMode(mode === "control" ? "view" : "control")}
@@ -158,7 +159,7 @@ export function DesktopTopBar({
             </Button>
           )}
 
-          {!phonePortrait && !touchUi && mode === "control" && canControl && (
+          {!compact && !touchUi && mode === "control" && canControl && (
             <Button
               className={`rd-tb-btn${activePopover === "shortcuts" ? " is-active" : ""}`}
               onClick={() => onTogglePopover("shortcuts")}
@@ -169,7 +170,7 @@ export function DesktopTopBar({
             </Button>
           )}
 
-          {!phonePortrait && !touchUi && audioActive && (
+          {!compact && !touchUi && audioActive && (
             <Button
               className={`rd-tb-btn${muted ? "" : " is-active"}`}
               onClick={onToggleMute}
@@ -182,16 +183,27 @@ export function DesktopTopBar({
           )}
 
           <Button
-            className={`rd-tb-btn${phonePortrait ? " is-icon" : ""}${activePopover === "quality" ? " is-active" : ""}`}
+            className={`rd-tb-btn${compact ? " is-icon" : ""}${activePopover === "clipboard" ? " is-active" : ""}`}
+            onClick={() => onTogglePopover("clipboard")}
+            aria-expanded={activePopover === "clipboard"}
+            aria-label={t("desktop.clipboard")}
+            title={t("desktop.clipboard")}
+          >
+            <Clipboard size={compact ? 17 : 15} aria-hidden="true" />
+            {!compact && !touchUi && <span>{t("desktop.clipboard")}</span>}
+          </Button>
+
+          <Button
+            className={`rd-tb-btn${compact ? " is-icon" : ""}${activePopover === "quality" ? " is-active" : ""}`}
             onClick={() => onTogglePopover("quality")}
             aria-expanded={activePopover === "quality"}
             aria-label={t("desktop.qualityAudio")}
             title={t("desktop.qualityAudio")}
           >
-            <SlidersHorizontal size={phonePortrait ? 17 : 15} aria-hidden="true" />
+            <SlidersHorizontal size={compact ? 17 : 15} aria-hidden="true" />
           </Button>
 
-          {!phonePortrait && canFullscreen && (
+          {!compact && canFullscreen && (
             <Button
               className="rd-tb-btn"
               onClick={onToggleFullscreen}
@@ -203,13 +215,13 @@ export function DesktopTopBar({
           )}
 
           <Button
-            className={`rd-tb-btn is-danger${phonePortrait ? " is-icon" : ""}`}
+            className={`rd-tb-btn is-danger${compact ? " is-icon" : ""}`}
             onClick={onDisconnect}
             aria-label={t("desktop.disconnect")}
             title={t("desktop.disconnect")}
           >
-            <Power size={phonePortrait ? 17 : 15} aria-hidden="true" />
-            {!phonePortrait && <span>{t("desktop.disconnect")}</span>}
+            <Power size={compact ? 17 : 15} aria-hidden="true" />
+            {!compact && <span>{t("desktop.disconnect")}</span>}
           </Button>
         </>
       )}

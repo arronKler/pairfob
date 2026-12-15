@@ -2,10 +2,15 @@ package main
 
 import (
 	"context"
+	"net"
+	"reflect"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/pion/ice/v4"
 	"github.com/pion/webrtc/v4"
 
 	"pairfob/internal/envelope"
@@ -315,5 +320,351 @@ func TestWebRTCQueueFullClosesEpochAndDoesNotDeadlock(t *testing.T) {
 	}
 	if err := pair.link.Send(frame); err == nil {
 		t.Fatal("Send succeeded on the closed epoch after a simulated buffer drain")
+	}
+}
+
+func TestNewWebRTCAcceptorUsesSharedICEServers(t *testing.T) {
+	t.Setenv("PAIRFOB_STUN_SERVERS", "")
+	t.Setenv("PAIRFOB_TURN_URL", "")
+	acceptor := newWebRTCAcceptor()
+	want := []webrtc.ICEServer{{
+		URLs: []string{"stun:stun.cloudflare.com:3478", "stun:stun.l.google.com:19302"},
+	}}
+	if !reflect.DeepEqual(acceptor.configuration.ICEServers, want) {
+		t.Fatalf("ICEServers = %+v, want %+v", acceptor.configuration.ICEServers, want)
+	}
+
+	t.Setenv("PAIRFOB_TURN_URL", "turn:turn.example.com:3478")
+	acceptor = newWebRTCAcceptor()
+	if len(acceptor.configuration.ICEServers) != 2 {
+		t.Fatalf("expected opt-in TURN server in acceptor config, got %+v", acceptor.configuration.ICEServers)
+	}
+}
+
+func TestWebRTCAcceptorEnablesICETCPAndClosesListener(t *testing.T) {
+	tcpListener, err := net.Listen("tcp", ":0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	callerMux := webrtc.NewICETCPMux(nil, tcpListener, 16)
+	defer callerMux.Close()
+
+	var settings webrtc.SettingEngine
+	settings.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeTCP4, webrtc.NetworkTypeTCP6})
+	settings.SetICETCPMux(callerMux)
+	caller, err := webrtc.NewAPI(webrtc.WithSettingEngine(settings)).NewPeerConnection(webrtc.Configuration{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeP2PTestWithin(t, "caller", func() { _ = caller.Close() })
+
+	protocol := p2pDataChannelProtocol
+	channel, err := caller.CreateDataChannel(p2pDataChannelLabel, &webrtc.DataChannelInit{
+		Ordered:  boolPointer(true),
+		Protocol: &protocol,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	opened := make(chan struct{})
+	channel.OnOpen(func() { close(opened) })
+
+	offer, err := caller.CreateOffer(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gathered := webrtc.GatheringCompletePromise(caller)
+	if err := caller.SetLocalDescription(offer); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-gathered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("caller ICE gathering timed out")
+	}
+
+	acceptor := &webRTCAcceptor{configuration: webrtc.Configuration{}}
+	daemonFrames := make(chan envelope.Frame, 1)
+	ctx, cancel := context.WithTimeout(context.Background(), p2pTransportTestWait)
+	defer cancel()
+	answer, link, err := acceptor.Accept(ctx, caller.LocalDescription().SDP, func(_ mux.Conn, frame envelope.Frame) {
+		daemonFrames <- frame
+	}, func(mux.Conn) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rtc := link.(*webRTCConn)
+	if !strings.Contains(answer, "tcptype passive") {
+		closeP2PTestWithin(t, "acceptor", link.Close)
+		t.Fatalf("expected passive ICE-TCP candidate in answer:\n%s", answer)
+	}
+
+	if err := caller.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: answer}); err != nil {
+		closeP2PTestWithin(t, "acceptor", link.Close)
+		t.Fatal(err)
+	}
+	select {
+	case <-opened:
+	case <-ctx.Done():
+		closeP2PTestWithin(t, "acceptor", link.Close)
+		t.Fatalf("ICE-TCP data channel did not open: peer=%s ice=%s", caller.ConnectionState(), caller.ICEConnectionState())
+	}
+
+	// Verify frames flow over ICE-TCP.
+	frame := envelope.Frame{Version: 1, Typ: envelope.TypFWD, RouteID: [16]byte{4, 2}, Payload: []byte("ice-tcp-ok")}
+	chunks, err := splitP2PFrame(envelope.Encode(frame))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, chunk := range chunks {
+		if err := channel.Send(chunk); err != nil {
+			t.Fatal(err)
+		}
+	}
+	select {
+	case got := <-daemonFrames:
+		if string(got.Payload) != "ice-tcp-ok" {
+			t.Fatalf("payload = %q", got.Payload)
+		}
+	case <-ctx.Done():
+		t.Fatal("did not receive frame over ICE-TCP")
+	}
+
+	// Verify Close closes the ICE-TCP mux so no listener socket leaks.
+	var tcpAddr string
+	for _, line := range strings.Split(answer, "\r\n") {
+		if strings.HasPrefix(line, "a=candidate:") && strings.Contains(line, "tcptype passive") {
+			c, uErr := ice.UnmarshalCandidate(strings.TrimPrefix(line, "a=candidate:"))
+			if uErr == nil {
+				tcpAddr = net.JoinHostPort(c.Address(), strings.TrimSpace(strings.Split(line, " ")[5]))
+				break
+			}
+		}
+	}
+	closeP2PTestWithin(t, "acceptor", rtc.Close)
+	if tcpAddr != "" {
+		dialConn, dialErr := net.DialTimeout("tcp", tcpAddr, 200*time.Millisecond)
+		if dialErr == nil {
+			_ = dialConn.Close()
+			t.Fatalf("ICE-TCP listener %s still accepting after Close", tcpAddr)
+		}
+	}
+	if _, _, err := acceptor.Accept(ctx, "not-an-sdp", func(mux.Conn, envelope.Frame) {}, func(mux.Conn) {}); err == nil {
+		t.Fatal("expected invalid SDP Accept to fail")
+	}
+}
+
+type fakeP2PChannel struct {
+	mu       sync.Mutex
+	state    webrtc.DataChannelState
+	buffered uint64
+	sent     [][]byte
+	onLow    func()
+	closed   bool
+}
+
+func (f *fakeP2PChannel) ReadyState() webrtc.DataChannelState {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.state
+}
+
+func (f *fakeP2PChannel) BufferedAmount() uint64 {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.buffered
+}
+
+func (f *fakeP2PChannel) Send(data []byte) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	cp := append([]byte(nil), data...)
+	f.sent = append(f.sent, cp)
+	f.buffered += uint64(len(data))
+	return nil
+}
+
+func (f *fakeP2PChannel) Close() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.closed = true
+	f.state = webrtc.DataChannelStateClosed
+	return nil
+}
+
+func (f *fakeP2PChannel) SetBufferedAmountLowThreshold(uint64) {}
+
+func (f *fakeP2PChannel) OnBufferedAmountLow(fn func()) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.onLow = fn
+}
+
+func (f *fakeP2PChannel) setBuffered(v uint64, notify bool) {
+	f.mu.Lock()
+	f.buffered = v
+	cb := f.onLow
+	f.mu.Unlock()
+	if notify && cb != nil {
+		cb()
+	}
+}
+
+func newFakeBackpressureConn(t *testing.T, buffered, maxBuffered uint64, sendWait time.Duration) (*webRTCConn, *fakeP2PChannel, <-chan struct{}) {
+	t.Helper()
+	ch := &fakeP2PChannel{state: webrtc.DataChannelStateOpen, buffered: buffered}
+	closed := make(chan struct{}, 1)
+	conn := &webRTCConn{
+		maxBuffered: maxBuffered,
+		sendWait:    sendWait,
+		closeCh:     make(chan struct{}),
+		onClose: func(mux.Conn) {
+			select {
+			case closed <- struct{}{}:
+			default:
+			}
+		},
+	}
+	if !conn.attach(ch) {
+		t.Fatal("attach failed")
+	}
+	return conn, ch, closed
+}
+
+func TestWebRTCSendWaitsForBackpressureDrain(t *testing.T) {
+	frame := envelope.Frame{Version: 1, Typ: envelope.TypFWD, RouteID: [16]byte{1}, Payload: []byte{1, 2, 3, 4}}
+	encoded, err := envelope.EncodeChecked(frame)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wireLen := p2pWireBytes(len(encoded))
+	conn, ch, closed := newFakeBackpressureConn(t, 1980, 1980+wireLen-1, 500*time.Millisecond)
+
+	done := make(chan error, 1)
+	go func() { done <- conn.Send(frame) }()
+
+	// Verify Send is waiting and does not hold c.mu while blocked.
+	time.Sleep(25 * time.Millisecond)
+	select {
+	case err := <-done:
+		t.Fatalf("Send returned early before drain: %v", err)
+	default:
+	}
+	var unlocked atomic.Bool
+	muCheck := make(chan struct{})
+	go func() {
+		conn.mu.Lock()
+		unlocked.Store(true)
+		conn.mu.Unlock()
+		close(muCheck)
+	}()
+	select {
+	case <-muCheck:
+	case <-time.After(200 * time.Millisecond):
+		t.Fatal("Send held c.mu while waiting for drain")
+	}
+	if !unlocked.Load() {
+		t.Fatal("c.mu was not released")
+	}
+
+	// Simulate buffer draining and firing OnBufferedAmountLow.
+	ch.setBuffered(0, true)
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Send failed after drain: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Send did not resume after drain")
+	}
+	select {
+	case <-closed:
+		t.Fatal("healthy drain should not close epoch")
+	default:
+	}
+	ch.mu.Lock()
+	sentCount := len(ch.sent)
+	ch.mu.Unlock()
+	if sentCount == 0 {
+		t.Fatal("expected frame chunk to be sent after drain")
+	}
+}
+
+func TestWebRTCSendWaitsForPartialDrainAboveLowWatermark(t *testing.T) {
+	frame := envelope.Frame{Version: 1, Typ: envelope.TypFWD, RouteID: [16]byte{2}, Payload: []byte{5, 6, 7}}
+	encoded, err := envelope.EncodeChecked(frame)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wireLen := p2pWireBytes(len(encoded))
+	conn, ch, _ := newFakeBackpressureConn(t, 1980, 1980+wireLen-1, 500*time.Millisecond)
+
+	done := make(chan error, 1)
+	go func() { done <- conn.Send(frame) }()
+	time.Sleep(25 * time.Millisecond)
+	// Drain just enough for the frame without invoking OnBufferedAmountLow.
+	ch.setBuffered(1970-wireLen, false)
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Send failed after partial drain: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Send did not resume after partial drain")
+	}
+}
+
+func TestWebRTCSendBackpressureTimeoutClosesWithSendQueueFull(t *testing.T) {
+	frame := envelope.Frame{Version: 1, Typ: envelope.TypFWD, RouteID: [16]byte{3}, Payload: []byte{1, 2, 3}}
+	encoded, err := envelope.EncodeChecked(frame)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wireLen := p2pWireBytes(len(encoded))
+	conn, _, closed := newFakeBackpressureConn(t, 1980, 1980+wireLen-1, 60*time.Millisecond)
+
+	started := time.Now()
+	err = conn.Send(frame)
+	elapsed := time.Since(started)
+	if err == nil || err.Error() != "P2P send queue is full" {
+		t.Fatalf("err = %v, want P2P send queue is full", err)
+	}
+	if elapsed < 50*time.Millisecond {
+		t.Fatalf("Send returned too quickly (%v) without waiting for drain timeout", elapsed)
+	}
+	if info := conn.CloseInfo(); info.Reason != "send_queue_full" {
+		t.Fatalf("CloseInfo().Reason = %q, want send_queue_full", info.Reason)
+	}
+	select {
+	case <-closed:
+	case <-time.After(time.Second):
+		t.Fatal("timeout did not trigger onClose")
+	}
+}
+
+func TestWebRTCSendWakesImmediatelyOnCloseWhileWaiting(t *testing.T) {
+	frame := envelope.Frame{Version: 1, Typ: envelope.TypFWD, RouteID: [16]byte{4}, Payload: []byte{1, 2, 3}}
+	encoded, err := envelope.EncodeChecked(frame)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wireLen := p2pWireBytes(len(encoded))
+	conn, _, _ := newFakeBackpressureConn(t, 1980, 1980+wireLen-1, 2*time.Second)
+
+	done := make(chan error, 1)
+	go func() { done <- conn.Send(frame) }()
+	time.Sleep(20 * time.Millisecond)
+	conn.Close()
+
+	select {
+	case err := <-done:
+		if err == nil || err.Error() != "P2P data channel is not open" {
+			t.Fatalf("err = %v, want P2P data channel is not open", err)
+		}
+	case <-time.After(300 * time.Millisecond):
+		t.Fatal("Send did not wake promptly on Close")
+	}
+	if got := (&webRTCConn{}).sendWaitTimeout(); got != 2*time.Second {
+		t.Fatalf("default sendWaitTimeout = %v, want 2s", got)
 	}
 }

@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { ChevronLeft, GripVertical, Hand, Keyboard, Pointer, Power, SlidersHorizontal, ZoomIn, ZoomOut } from "lucide-react";
+import { ChevronLeft, Clipboard, GripVertical, Hand, Keyboard, Pointer, Power, SlidersHorizontal, ZoomIn, ZoomOut } from "lucide-react";
 import { t } from "../../lib/i18n";
 import { Button } from "../../shared/ui/primitives";
 import type { DesktopPopoverKind } from "./desktop-popovers";
@@ -209,15 +209,26 @@ export function DesktopHud({
         </Button>
 
         {showBackAndPower && onTogglePopover && (
-          <Button
-            className={`rd-fp-btn${activePopover === "quality" ? " is-active" : ""}`}
-            onClick={() => onTogglePopover("quality")}
-            aria-label={t("desktop.qualityAudio")}
-            aria-expanded={activePopover === "quality"}
-            title={t("desktop.hudSettings")}
-          >
-            <SlidersHorizontal size={14} aria-hidden="true" />
-          </Button>
+          <>
+            <Button
+              className={`rd-fp-btn${activePopover === "clipboard" ? " is-active" : ""}`}
+              onClick={() => onTogglePopover("clipboard")}
+              aria-label={t("desktop.clipboard")}
+              aria-expanded={activePopover === "clipboard"}
+              title={t("desktop.clipboard")}
+            >
+              <Clipboard size={14} aria-hidden="true" />
+            </Button>
+            <Button
+              className={`rd-fp-btn${activePopover === "quality" ? " is-active" : ""}`}
+              onClick={() => onTogglePopover("quality")}
+              aria-label={t("desktop.qualityAudio")}
+              aria-expanded={activePopover === "quality"}
+              title={t("desktop.hudSettings")}
+            >
+              <SlidersHorizontal size={14} aria-hidden="true" />
+            </Button>
+          </>
         )}
 
         <span className="rd-fp-divider" aria-hidden="true" />

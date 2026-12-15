@@ -242,18 +242,24 @@ func TestPersistentIdentityRPCPushAndRevokeLifecycle(t *testing.T) {
 	if _, err := ph.RPC("RevokeDevice", map[string]any{"operation_id": "op_BwECAwQFBgcICQoL", "device_id": deviceID, "reason": "test cleanup"}); err != nil {
 		t.Fatalf("self revoke reply was not delivered: %v", err)
 	}
-	remainingSessions := -1
-	for i := 0; i < 100; i++ {
-		eng.mu.Lock()
-		remainingSessions = len(eng.sessions)
-		eng.mu.Unlock()
-		if remainingSessions == 0 {
-			break
-		}
-		time.Sleep(time.Millisecond)
+	// Self-revocation replies before closing the route. Its terminal ERROR
+	// reaches the client after the daemon has removed the session.
+	frame, ok := clientSide.RecvTimeout(5 * time.Second)
+	if !ok {
+		t.Fatal("timed out waiting for the revoked route to close")
 	}
-	if eng.HasDevice(deviceID) || remainingSessions != 0 {
-		t.Fatal("revoke did not terminate active device")
+	var reason envelope.ErrorBody
+	if frame.Typ != envelope.TypERROR || json.Unmarshal(frame.Payload, &reason) != nil || reason.Code != "revoked" {
+		t.Fatalf("expected revoked route error, got frame type %#x and code %q", frame.Typ, reason.Code)
+	}
+	if eng.HasDevice(deviceID) {
+		t.Fatal("revoked device is still active")
+	}
+	eng.mu.Lock()
+	remainingSessions := len(eng.sessions)
+	eng.mu.Unlock()
+	if remainingSessions != 0 {
+		t.Fatalf("sessions after revocation = %d, want 0", remainingSessions)
 	}
 
 	pkBefore := append([]byte(nil), eng.PK...)

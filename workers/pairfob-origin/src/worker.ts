@@ -28,6 +28,46 @@ import { handleRekey } from "./rekey.ts";
 
 const PLACEHOLDER = `<!doctype html><meta charset="utf-8"><title>Pairfob</title><h1>Pairfob</h1><p>Hosted origin. Production packs pwa/dist into the Worker's assets.</p>`;
 
+type IceServerConfig = { urls: string | string[]; username?: string; credential?: string };
+
+function parseIceServersEnv(raw: string | undefined): IceServerConfig[] | undefined {
+  if (!raw || !raw.trim()) return undefined;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return undefined;
+  }
+  if (!Array.isArray(parsed) || parsed.length === 0) return undefined;
+  const out: IceServerConfig[] = [];
+  for (const item of parsed) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) return undefined;
+    const record = item as Record<string, unknown>;
+    let urls: string | string[];
+    if (typeof record.urls === "string") {
+      const trimmed = record.urls.trim();
+      if (!trimmed) return undefined;
+      urls = trimmed;
+    } else if (Array.isArray(record.urls) && record.urls.length > 0) {
+      const list: string[] = [];
+      for (const u of record.urls) {
+        if (typeof u !== "string" || !u.trim()) return undefined;
+        list.push(u.trim());
+      }
+      urls = list;
+    } else {
+      return undefined;
+    }
+    if (record.username !== undefined && typeof record.username !== "string") return undefined;
+    if (record.credential !== undefined && typeof record.credential !== "string") return undefined;
+    const entry: IceServerConfig = { urls };
+    if (record.username !== undefined) entry.username = record.username;
+    if (record.credential !== undefined) entry.credential = record.credential;
+    out.push(entry);
+  }
+  return out;
+}
+
 /** Public paths the native shell reads cross-origin. */
 const APP_CORS_PATHS = new Set([
   "/api/config",
@@ -65,8 +105,14 @@ export async function handleFetch(req: Request, env: Env): Promise<Response> {
   }
 
   if (path === "/api/config" && req.method === "GET") {
-    return jsonResponse(build, 200, { protocol: PROTOCOL, build, p2p: env.P2P_OPEN === "1" },
-      { ...noStore(), ...appCorsHeaders(req, env) });
+    const iceServers = parseIceServersEnv(env.ICE_SERVERS);
+    const body: { protocol: number; build: string; p2p: boolean; ice_servers?: IceServerConfig[] } = {
+      protocol: PROTOCOL,
+      build,
+      p2p: env.P2P_OPEN === "1",
+    };
+    if (iceServers) body.ice_servers = iceServers;
+    return jsonResponse(build, 200, body, { ...noStore(), ...appCorsHeaders(req, env) });
   }
 
   if (path === "/v2/enroll") return handleEnroll(req, env);

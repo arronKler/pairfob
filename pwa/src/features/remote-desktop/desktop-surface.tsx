@@ -69,13 +69,13 @@ export function DesktopScreen({
   const canAudio = caps.listen_desktop_audio === true;
   const hostName = host ? computerTitle(host) : t("desktop.hostNode");
 
-  const ds = useDesktopSession({ session, direct, canView, canControl, canAudio, surface });
+  const ds = useDesktopSession({ hostId: host?.daemonId, session, direct, canView, canControl, canAudio, surface });
 
   const isLive = ds.phase === "live";
-  const showTopBar = !surface.phoneLandscape;
   const showTouchpad = isLive && surface.phonePortrait && surface.touchUi
     && ds.effectiveMode === "control" && ds.prefs.touchMode === "trackpad";
   const showFloatingHud = isLive && surface.touchUi && !showTouchpad;
+  const showTopBar = !(surface.phoneLandscape && showFloatingHud);
   const canGestureZoom = isLive && (showTouchpad || ds.effectiveMode === "view");
 
   const [pan, setPan] = useState<ScreenPoint>({ x: 0, y: 0 });
@@ -315,7 +315,7 @@ export function DesktopScreen({
           muted={ds.muted}
           fullscreen={ds.fullscreen}
           canFullscreen={Boolean(ds.surfaceRef.current?.requestFullscreen)}
-          phonePortrait={surface.phonePortrait}
+          compact={!surface.deskLayout}
           touchUi={surface.touchUi}
           railCollapsed={railCollapsed}
           attentionCount={attentionCount}
@@ -457,6 +457,8 @@ export function DesktopScreen({
             onSwitchMode={ds.handleSwitchMode}
             onToggleAudio={ds.handleToggleAudio}
             onSendKey={ds.sendEvent}
+            onReadClipboard={ds.readMacClipboard}
+            onWriteClipboard={ds.writeMacClipboard}
           />
         </div>
 

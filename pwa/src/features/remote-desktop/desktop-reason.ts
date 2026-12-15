@@ -69,7 +69,7 @@ export function parseDesktopReason(message: string, code?: string): ParsedDeskto
  * can succeed without user intervention or kicking another active window.
  */
 export function isAutoRetryableDesktopError(message: string, code?: string): boolean {
-  if (code === "kicked" || code === "conflict" || code === "unsupported" || code === "invalid_argument") {
+  if (code === "unconfirmed_end" || code === "unknown_outcome" || code === "forbidden" || code === "kicked" || code === "conflict" || code === "unsupported" || code === "invalid_argument") {
     return false;
   }
   if (parseDesktopReason(message, code).kind !== null) {

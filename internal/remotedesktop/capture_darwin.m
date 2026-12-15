@@ -12,7 +12,7 @@ static SCStreamConfiguration *probeConfig API_AVAILABLE(macos(13.0));
 // Accessed only on the serial frames queue. Encoder callbacks receive their
 // own revision through sourceFrameRefCon and never read mutable capture state.
 static uint64_t revision, observationToken;
-static double lastEvidence;
+static double lastEvidence, encodedEvidence;
 static BOOL probing, needsKeyframe;
 
 static double hostNow(void) { return CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock())); }
@@ -68,6 +68,7 @@ static void encode(BOOL force) {
     if (!latest) return;
     CMTime pts = CMClockGetTime(CMClockGetHostTimeClock());
     lastEncoded = CMTimeGetSeconds(pts);
+    encodedEvidence = lastEvidence;
     NSDictionary *opts = force ? @{(id)kVTEncodeFrameOptionKey_ForceKeyFrame:@YES} : nil;
     if (VTCompressionSessionEncodeFrame(encoder,latest,pts,kCMTimeInvalid,(CFDictionaryRef)opts,(void *)(uintptr_t)revision,NULL))
         PFStop(@"Unable to encode display");
@@ -89,7 +90,8 @@ static void acceptImage(CVPixelBufferRef image, double evidence) {
 API_AVAILABLE(macos(13.0))
 static void checkCapture(void) {
     double now = hostNow();
-    if (lastEvidence > 0 && now >= lastEvidence && now-lastEvidence < 0.65) {
+    if (lastEvidence > 0 && now >= lastEvidence && now-lastEvidence < 0.65 &&
+        (!needsKeyframe || lastEvidence > encodedEvidence)) {
         reportEvidence(observationToken);
         if (needsKeyframe) { encode(YES); needsKeyframe = NO; }
         return;
@@ -108,7 +110,10 @@ static void checkCapture(void) {
             else lastEvidence = fmax(lastEvidence,now);
         }
         reportEvidence(observationToken);
-        if (needsKeyframe && lastEvidence > 0 && hostNow()-lastEvidence < 1.5 && latest) { encode(YES); needsKeyframe = NO; }
+        double age = hostNow()-lastEvidence;
+        if (needsKeyframe && lastEvidence > encodedEvidence && age >= 0 && age < 1.5 && latest) {
+            encode(YES); needsKeyframe = NO;
+        }
     });
 }
 
@@ -120,17 +125,18 @@ void PFObserveCapture(uint64_t token) {
     });
 }
 
+API_AVAILABLE(macos(13.0))
+static void requestKeyframe(void) {
+    needsKeyframe = YES;
+    checkCapture();
+}
+
 void PFEncoderFeedback(BOOL keyframe, NSInteger bitrate) {
     dispatch_async(frames, ^{
         if (bitrate >= 500000 && bitrate <= 12000000)
             VTSessionSetProperty(encoder,kVTCompressionPropertyKey_AverageBitRate,(CFNumberRef)@(bitrate));
         if (keyframe) {
-            needsKeyframe = YES;
-            if (observationToken) {
-                if (@available(macOS 13.0,*)) checkCapture();
-            } else if (latest) {
-                encode(YES); needsKeyframe = NO;
-            }
+            if (@available(macOS 13.0,*)) requestKeyframe();
         }
     });
 }
@@ -197,10 +203,11 @@ void PFStartCapture(SCDisplay *d, NSString *quality, BOOL audio, void (^ready)(N
     }
     [stream startCaptureWithCompletionHandler:^(NSError *err) {
         ready(err);
+        if (err) return;
         refresh = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER,0,0,frames);
         dispatch_source_set_timer(refresh,dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC/2),NSEC_PER_SEC/2,0);
         dispatch_source_set_event_handler(refresh,^{
-            if (!observationToken && hostNow()-lastEncoded >= 0.45) encode(YES);
+            if (!observationToken && hostNow()-lastEncoded >= 0.45) requestKeyframe();
         });
         dispatch_resume(refresh);
     }];

@@ -185,9 +185,10 @@ func TestGetConfigAdvertisesSetupDesktopCapability(t *testing.T) {
 }
 
 type rpcReply struct {
-	ID    string `json:"id"`
-	OK    bool   `json:"ok"`
-	Error *struct {
+	ID     string          `json:"id"`
+	OK     bool            `json:"ok"`
+	Result json.RawMessage `json:"result"`
+	Error  *struct {
 		Code    string `json:"code"`
 		Message string `json:"message"`
 	} `json:"error"`
@@ -535,11 +536,11 @@ func TestDesktopStructuredCloseAndStartupReasons(t *testing.T) {
 		s, recv := newDirectDesktopSession(t, e, "dev_start")
 		e.mu.Lock()
 		for i := 0; i < 40; i++ {
-			e.recordDesktopEndedLocked(fmt.Sprintf("op_%016d", i), s, "locked")
+			s.desktopEnded.record(fmt.Sprintf("op_%016d", i), "locked")
 		}
-		n := len(e.desktopEnded.byID)
-		_, hasOldest := e.desktopEnded.byID[fmt.Sprintf("op_%016d", 0)]
-		_, hasNewest := e.desktopEnded.byID[fmt.Sprintf("op_%016d", 39)]
+		n := len(s.desktopEnded.byID)
+		_, hasOldest := s.desktopEnded.byID[fmt.Sprintf("op_%016d", 0)]
+		_, hasNewest := s.desktopEnded.byID[fmt.Sprintf("op_%016d", 39)]
 		e.mu.Unlock()
 		if n != maxDesktopEnded || hasOldest || !hasNewest {
 			t.Fatalf("desktopEnded cap broken: len=%d oldest=%v newest=%v", n, hasOldest, hasNewest)
@@ -555,4 +556,242 @@ func TestDesktopStructuredCloseAndStartupReasons(t *testing.T) {
 			t.Fatalf("unexpected startup audit: %v", events)
 		}
 	})
+}
+
+type pausedDesktopStream struct{ *scriptedStream }
+
+func (s *pausedDesktopStream) Input(event remotedesktop.Event) error {
+	if event.Kind == "release" {
+		return nil
+	}
+	return fmt.Errorf("paused: %w", remotedesktop.ErrMediaPaused)
+}
+
+func TestDesktopInputDuringMediaPauseKeepsLeaseAndConsumesSequence(t *testing.T) {
+	e := NewEngine(nil, nil, runtime.NewFake())
+	e.Desktop = &scriptedDesktopHost{}
+	e.Direct = &blockingDirectAcceptor{}
+	s, recv := newDirectDesktopSession(t, e, "paused")
+	const id = "op_AAECAwQFBgcICQoL"
+	e.rpcDesktopOpen(s, "open", mustMarshalRaw(t, remotedesktop.Request{
+		OperationID: id, SDP: "offer", Quality: "balanced", Control: true,
+	}))
+	if !recv().OK {
+		t.Fatal("open failed")
+	}
+	e.mu.Lock()
+	e.desktop.stream = &pausedDesktopStream{e.desktop.stream.(*scriptedStream)}
+	e.mu.Unlock()
+	input := func(n uint64, event remotedesktop.Event) rpcReply {
+		e.rpcDesktopCommand(s, "input", "DesktopInput", mustMarshalRaw(t, desktopCommand{
+			Desktop: id, Sequence: n, Operation: fmt.Sprintf("%s_%d", id, n), Event: &event,
+		}))
+		return recv()
+	}
+	if r := input(1, remotedesktop.Event{Kind: "text", Text: "x"}); r.OK || r.Error.Code != "backpressure" {
+		t.Fatalf("pause: %+v", r)
+	}
+	if r := input(1, remotedesktop.Event{Kind: "release"}); r.OK || r.Error.Code != "forbidden" {
+		t.Fatalf("replay: %+v", r)
+	}
+	if r := input(2, remotedesktop.Event{Kind: "release"}); !r.OK {
+		t.Fatalf("release: %+v", r)
+	}
+	e.rpcDesktopCommand(s, "close", "DesktopClose", mustMarshalRaw(t, desktopCommand{Desktop: id, Operation: "op_close_request_1234"}))
+	if !recv().OK {
+		t.Fatal("paused desktop did not close")
+	}
+}
+
+func TestDesktopStopReasonIsIsolatedBySession(t *testing.T) {
+	const id = "op_AAECAwQFBgcICQoL"
+	e := NewEngine(nil, nil, runtime.NewFake())
+	e.Desktop = &scriptedDesktopHost{}
+	e.Direct = &blockingDirectAcceptor{}
+	first, readFirst := newDirectDesktopSession(t, e, "device")
+	second, readSecond := newDirectDesktopSession(t, e, "device")
+	first.desktopEnded.record(id, "stopped_on_host")
+	second.desktopEnded.record(id, "preempted")
+	e.rpcDesktopCommand(first, "ping", "DesktopPing", mustMarshalRaw(t, desktopCommand{Desktop: id}))
+	if r := readFirst(); r.OK || r.Error.Code != "forbidden" || !strings.Contains(r.Error.Message, "[reason:stopped_on_host]") {
+		t.Fatalf("lost host stop after a different epoch reused the ID: %+v", r)
+	}
+	e.rpcDesktopCommand(second, "ping", "DesktopPing", mustMarshalRaw(t, desktopCommand{Desktop: id}))
+	if r := readSecond(); r.OK || r.Error.Code != "kicked" {
+		t.Fatalf("lost takeover: %+v", r)
+	}
+}
+
+type restartClipboardStream struct {
+	*scriptedStream
+	mu        sync.Mutex
+	answer    string
+	restartCh chan struct{}
+	waitCh    chan struct{}
+	events    []remotedesktop.Event
+}
+
+func (s *restartClipboardStream) Input(ev remotedesktop.Event) error {
+	s.mu.Lock()
+	s.events = append(s.events, ev)
+	s.mu.Unlock()
+	return nil
+}
+
+func (s *restartClipboardStream) Restart(ctx context.Context, _ string) (string, error) {
+	if s.restartCh != nil {
+		close(s.restartCh)
+	}
+	if s.waitCh != nil {
+		select {
+		case <-s.waitCh:
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+	}
+	return s.answer, nil
+}
+
+type clipboardDesktopHost struct {
+	scriptedDesktopHost
+	mu      sync.Mutex
+	text    string
+	readErr error
+	control bool
+}
+
+func (h *clipboardDesktopHost) Policy() remotedesktop.Policy {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return remotedesktop.Policy{Supported: true, View: true, Control: h.control, GrantID: "g1"}
+}
+func (h *clipboardDesktopHost) ReadClipboard() (string, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.text, h.readErr
+}
+func (h *clipboardDesktopHost) WriteClipboard(text string) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.text = text
+	return nil
+}
+
+func TestDesktopRestartAndKeyHoldAndClipboardRPCs(t *testing.T) {
+	auditPath := filepath.Join(t.TempDir(), "audit.log")
+	logger, err := audit.Open(auditPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer logger.Close()
+
+	st := &restartClipboardStream{scriptedStream: &scriptedStream{done: make(chan struct{})}, answer: "restart-answer-sdp", restartCh: make(chan struct{}), waitCh: make(chan struct{})}
+	host := &clipboardDesktopHost{
+		control: true, text: "secret-mac-clip",
+		scriptedDesktopHost: scriptedDesktopHost{onOpen: func(ctx context.Context, r remotedesktop.Request) (remotedesktop.Stream, remotedesktop.Result, error) {
+			cur := st
+			if !r.Control {
+				cur = &restartClipboardStream{scriptedStream: &scriptedStream{done: make(chan struct{})}}
+			}
+			go func() { <-ctx.Done(); close(cur.done) }()
+			return cur, remotedesktop.Result{SDP: "answer", Display: "screen", Control: r.Control}, nil
+		}},
+	}
+	e := NewEngine(nil, nil, runtime.NewFake())
+	e.Desktop, e.Direct, e.Audit = host, &blockingDirectAcceptor{}, logger
+	s, recv := newDirectDesktopSession(t, e, "dev_clip")
+	other, recvOther := newDirectDesktopSession(t, e, "dev_other")
+	const id = "op_AAECAwQFBgcICQoL"
+
+	e.rpcDesktopOpen(s, "open", mustMarshalRaw(t, remotedesktop.Request{OperationID: id, SDP: "offer", Quality: "balanced", Control: true}))
+	if rep := recv(); !rep.OK {
+		t.Fatalf("open: %+v", rep.Error)
+	}
+	e.rpcDesktopRestart(other, "r_other", mustMarshalRaw(t, desktopRestartParams{Desktop: id, SDP: "offer2"}))
+	if rep := recvOther(); rep.OK || rep.Error.Code != "forbidden" {
+		t.Fatalf("other restart = %+v", rep)
+	}
+	s.transport = "relay"
+	e.rpcDesktopClipboardRead(s, "c_relay", mustMarshalRaw(t, desktopClipboardReadParams{Desktop: id}))
+	if rep := recv(); rep.OK || rep.Error.Code != "forbidden" {
+		t.Fatalf("relay clipboard read = %+v", rep)
+	}
+	s.transport = "p2p"
+
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		e.rpcDesktopRestart(s, "r1", mustMarshalRaw(t, desktopRestartParams{Desktop: id, SDP: "offer2"}))
+	}()
+	<-st.restartCh
+	e.rpcDesktopRestart(s, "r2", mustMarshalRaw(t, desktopRestartParams{Desktop: id, SDP: "offer3"}))
+	if rep := recv(); rep.OK || rep.Error.Code != "conflict" {
+		t.Fatalf("concurrent restart = %+v", rep)
+	}
+	close(st.waitCh)
+	wg.Wait()
+	if rep := recv(); !rep.OK || !strings.Contains(string(rep.Result), `"restart-answer-sdp"`) {
+		t.Fatalf("first restart = %+v (%s)", rep.Error, rep.Result)
+	}
+
+	for seq, ev := range []remotedesktop.Event{{Kind: "keydown", Code: "ShiftLeft", Modifiers: 1}, {Kind: "keyup", Code: "ShiftLeft", Modifiers: 0}} {
+		n := uint64(seq + 1)
+		e.rpcDesktopCommand(s, "k", "DesktopInput", mustMarshalRaw(t, desktopCommand{Desktop: id, Sequence: n, Operation: fmt.Sprintf("%s_%d", id, n), Event: &ev}))
+		if rep := recv(); !rep.OK {
+			t.Fatalf("keydown/keyup seq %d: %+v", n, rep.Error)
+		}
+	}
+	if len(st.events) != 2 || st.events[0].Kind != "keydown" || st.events[1].Kind != "keyup" {
+		t.Fatalf("unexpected input events: %+v", st.events)
+	}
+
+	e.rpcDesktopClipboardRead(s, "cr1", mustMarshalRaw(t, desktopClipboardReadParams{Desktop: id}))
+	if rep := recv(); !rep.OK || !strings.Contains(string(rep.Result), `"secret-mac-clip"`) {
+		t.Fatalf("clipboard read = %+v (%s)", rep.Error, rep.Result)
+	}
+	const writeOp = "op_BBECAwQFBgcICQoL"
+	written := "secret-pwa-paste"
+	e.rpcDesktopClipboardWrite(s, "cw1", mustMarshalRaw(t, desktopClipboardWriteParams{Desktop: id, OperationID: writeOp, Text: &written}))
+	if rep := recv(); !rep.OK {
+		t.Fatalf("clipboard write: %+v", rep.Error)
+	}
+	e.rpcDesktopClipboardWrite(s, "cw_dup", mustMarshalRaw(t, desktopClipboardWriteParams{Desktop: id, OperationID: writeOp, Text: &written}))
+	if rep := recv(); rep.OK || rep.Error.Code != "conflict" {
+		t.Fatalf("duplicate clipboard write = %+v", rep)
+	}
+	tooBig := strings.Repeat("x", remotedesktop.MaxClipboardBytes+1)
+	e.rpcDesktopClipboardWrite(s, "cw_big", mustMarshalRaw(t, desktopClipboardWriteParams{Desktop: id, OperationID: "op_CCECAwQFBgcICQoL", Text: &tooBig}))
+	if rep := recv(); rep.OK || rep.Error.Code != "too_large" {
+		t.Fatalf("oversize clipboard write = %+v", rep)
+	}
+	host.mu.Lock()
+	host.readErr = remotedesktop.ErrClipboardTooLarge
+	host.mu.Unlock()
+	e.rpcDesktopClipboardRead(s, "cr_big", mustMarshalRaw(t, desktopClipboardReadParams{Desktop: id}))
+	if rep := recv(); rep.OK || rep.Error.Code != "too_large" {
+		t.Fatalf("oversize clipboard read = %+v", rep)
+	}
+
+	e.rpcDesktopCommand(s, "close", "DesktopClose", mustMarshalRaw(t, desktopCommand{Desktop: id, Operation: "op_DDECAwQFBgcICQoL"}))
+	_ = recv()
+	host.mu.Lock()
+	host.readErr, host.control = nil, false
+	host.mu.Unlock()
+	const viewID = "op_EEECAwQFBgcICQoL"
+	e.rpcDesktopOpen(s, "open_view", mustMarshalRaw(t, remotedesktop.Request{OperationID: viewID, SDP: "offer", Quality: "balanced", Control: false}))
+	if rep := recv(); !rep.OK {
+		t.Fatalf("open view: %+v", rep.Error)
+	}
+	e.rpcDesktopClipboardRead(s, "cr_view", mustMarshalRaw(t, desktopClipboardReadParams{Desktop: viewID}))
+	if rep := recv(); !rep.OK {
+		t.Fatalf("view clipboard read = %+v", rep.Error)
+	}
+	e.rpcDesktopClipboardWrite(s, "cw_view", mustMarshalRaw(t, desktopClipboardWriteParams{Desktop: viewID, OperationID: "op_FFECAwQFBgcICQoL", Text: &written}))
+	if rep := recv(); rep.OK || rep.Error.Code != "forbidden" {
+		t.Fatalf("view clipboard write = %+v", rep)
+	}
+	if rawAudit, err := os.ReadFile(auditPath); err != nil || strings.Contains(string(rawAudit), "secret-mac-clip") || strings.Contains(string(rawAudit), "secret-pwa-paste") {
+		t.Fatalf("audit check failed (err=%v): %s", err, rawAudit)
+	}
 }

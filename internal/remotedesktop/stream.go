@@ -21,13 +21,30 @@ import (
 type localStream struct {
 	peer        *mediaPeer
 	ctx         context.Context
-	input       chan Event
+	link        *mediaLink
 	done        chan struct{}
+	restartMu   sync.Mutex
 	reasonMu    sync.Mutex
 	closeReason string
 }
 
 func (s *localStream) Done() <-chan struct{} { return s.done }
+
+// Restart renegotiates ICE on the live mediaPeer without restarting capture.
+func (s *localStream) Restart(ctx context.Context, offerSDP string) (string, error) {
+	if s == nil || s.peer == nil || s.ctx.Err() != nil {
+		return "", ErrUnavailable
+	}
+	if !s.restartMu.TryLock() {
+		return "", errors.New("desktop restart already active")
+	}
+	defer s.restartMu.Unlock()
+	rctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := context.AfterFunc(s.ctx, cancel)
+	defer stop()
+	return s.peer.Restart(rctx, offerSDP)
+}
 
 func (s *localStream) setCloseReason(reason string) {
 	if !IsKnownReason(reason) {
@@ -66,23 +83,21 @@ func parseStopReason(r io.Reader) string {
 		}
 	}
 }
+
 func (s *localStream) Observe(observe, keyframe bool) StreamObservation {
-	if s.ctx.Err() != nil {
+	s.link.mu.Lock()
+	defer s.link.mu.Unlock()
+	if !s.link.connected || s.ctx.Err() != nil || s.peer.pc.ConnectionState() != webrtc.PeerConnectionStateConnected {
 		return StreamObservation{}
 	}
 	return s.peer.observations.observe(time.Now(), observe, keyframe, s.peer.feedback)
 }
 
 func (s *localStream) Input(e Event) error {
-	if !e.Valid() || s.ctx.Err() != nil {
+	if !e.Valid() {
 		return ErrUnavailable
 	}
-	select {
-	case s.input <- e:
-		return nil
-	default:
-		return errors.New("input queue full")
-	}
+	return s.link.enqueue(e)
 }
 
 func (h LocalHost) Open(parent context.Context, label string, req Request) (Stream, Result, error) {
@@ -142,7 +157,15 @@ func (h LocalHost) Open(parent context.Context, label string, req Request) (Stre
 		stderr.Close()
 		return nil, result, err
 	}
-	s := &localStream{peer: peer, ctx: ctx, input: make(chan Event, 32), done: make(chan struct{})}
+	link := &mediaLink{
+		ctx: ctx, cancel: cancel, current: peer.pc.ConnectionState,
+		input: make(chan queuedInput, 32),
+		onConnect: func() {
+			peer.observations.reconnected()
+			peer.feedback.requestKeyframe()
+		},
+	}
+	s := &localStream{peer: peer, ctx: ctx, link: link, done: make(chan struct{})}
 	stderrDone := make(chan struct{})
 	go func() {
 		defer close(stderrDone)
@@ -151,20 +174,7 @@ func (h LocalHost) Open(parent context.Context, label string, req Request) (Stre
 		}
 	}()
 	ready := make(chan error, 1)
-	connected := make(chan struct{})
-	var once sync.Once
-	peer.pc.OnConnectionStateChange(func(st webrtc.PeerConnectionState) {
-		switch st {
-		case webrtc.PeerConnectionStateConnected:
-			once.Do(func() {
-				close(connected)
-				peer.observations.resetKeyframe()
-				peer.feedback.requestKeyframe()
-			})
-		case webrtc.PeerConnectionStateFailed, webrtc.PeerConnectionStateDisconnected:
-			cancel()
-		}
-	})
+	peer.pc.OnConnectionStateChange(link.changed)
 	go func() {
 		<-ctx.Done()
 		in.Close()
@@ -202,7 +212,7 @@ func (h LocalHost) Open(parent context.Context, label string, req Request) (Stre
 		}
 		ready <- err
 		if err == nil {
-			pumpMedia(reader, peer, connected)
+			pumpMedia(reader, peer)
 		}
 		cancel()
 		out.Close()
@@ -222,11 +232,11 @@ func (h LocalHost) Open(parent context.Context, label string, req Request) (Stre
 				command = map[string]bool{"keyframe": true}
 			case rate := <-peer.feedback.rates:
 				command = map[string]int{"bitrate": rate}
-			case e := <-s.input:
-				if ctx.Err() != nil {
-					return
+			case input := <-link.input:
+				if !link.canWrite(input) {
+					continue
 				}
-				command = e
+				command = input.event
 			}
 			if enc.Encode(command) != nil {
 				cancel()
@@ -279,9 +289,9 @@ func (h LocalHost) Open(parent context.Context, label string, req Request) (Stre
 	return s, result, nil
 }
 
-func pumpMedia(r io.Reader, p *mediaPeer, connected <-chan struct{}) {
+func pumpMedia(r *bufio.Reader, p *mediaPeer) {
+	var hdr [13]byte
 	for {
-		var hdr [13]byte
 		if _, err := io.ReadFull(r, hdr[:]); err != nil {
 			return
 		}
@@ -289,21 +299,26 @@ func pumpMedia(r io.Reader, p *mediaPeer, connected <-chan struct{}) {
 		if n == 0 || n > 8<<20 {
 			return
 		}
+		// Capture continues during gathering and handoff. Drain whole records
+		// through the existing pipe buffer until the peer can use the media.
+		if p.pc.ConnectionState() != webrtc.PeerConnectionStateConnected {
+			if _, err := r.Discard(int(n)); err != nil {
+				return
+			}
+			continue
+		}
 		b := make([]byte, n)
 		if _, err := io.ReadFull(r, b); err != nil {
 			return
 		}
-		select {
-		case <-connected:
-		default:
+		if p.pc.ConnectionState() != webrtc.PeerConnectionStateConnected {
 			continue
 		}
 		pts := binary.BigEndian.Uint64(hdr[5:])
+		var sendErr error
 		switch hdr[0] {
 		case 1:
-			if p.writeVideo(b, pts) != nil {
-				return
-			}
+			sendErr = p.writeVideo(b, pts)
 		case 3: // display revision, observation query token and native capture age
 			if len(b) != 16 {
 				return
@@ -314,17 +329,21 @@ func pumpMedia(r io.Reader, p *mediaPeer, connected <-chan struct{}) {
 				return
 			}
 			stamp, sent, err := p.writeFrame(b[16:], pts)
-			if err != nil {
-				return
-			}
+			sendErr = err
 			if sent {
 				p.observations.sent(binary.BigEndian.Uint64(b[:8]), stamp, binary.BigEndian.Uint64(b[8:16]))
 			}
 		case 2:
-			if p.audio == nil || p.audio.WriteSample(media.Sample{Data: b, Duration: 20 * time.Millisecond}) != nil {
+			if p.audio == nil {
 				return
 			}
+			sendErr = p.audio.WriteSample(media.Sample{Data: b, Duration: 20 * time.Millisecond})
 		default:
+			return
+		}
+		// A disconnect can race the write after the initial connection check.
+		// Keep draining the helper while the media grace timer owns its lifetime.
+		if sendErr != nil && p.pc.ConnectionState() != webrtc.PeerConnectionStateDisconnected {
 			return
 		}
 	}

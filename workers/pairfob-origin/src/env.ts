@@ -14,4 +14,6 @@ export interface Env {
   APP_ORIGINS?: string;
   /** Dev only: also accept `http://localhost` as an app origin. */
   ALLOW_HTTP_APP_ORIGINS?: string;
+  /** Optional JSON array of RTCIceServer objects advertised by GET /api/config. */
+  ICE_SERVERS?: string;
 }

@@ -1,6 +1,7 @@
 package remotedesktop
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/binary"
@@ -64,6 +65,9 @@ func TestDesktopDirectMedia(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if len(p.pc.GetConfiguration().ICEServers) == 0 || len(p.pc.GetConfiguration().ICEServers[0].URLs) < 2 {
+		t.Fatalf("media peer did not adopt shared STUN list: %+v", p.pc.GetConfiguration().ICEServers)
+	}
 	defer p.close()
 	connected := make(chan struct{})
 	p.pc.OnConnectionStateChange(func(s webrtc.PeerConnectionState) {
@@ -106,7 +110,7 @@ func TestDesktopDirectMedia(t *testing.T) {
 			records.Write(data)
 		}
 	}
-	pumpMedia(&records, p, connected)
+	pumpMedia(bufio.NewReader(&records), p)
 	got := map[string]bool{}
 	for len(got) < 2 {
 		select {
@@ -154,5 +158,30 @@ func TestDesktopDirectMedia(t *testing.T) {
 		}
 	case <-ctx.Done():
 		t.Fatal("receiver loss report lost")
+	}
+}
+
+func TestValidateOfferRelayPolicy(t *testing.T) {
+	offerSDP := strings.Join([]string{
+		"v=0",
+		"o=- 1 2 IN IP4 127.0.0.1",
+		"s=-",
+		"t=0 0",
+		"m=video 9 UDP/TLS/RTP/SAVPF 96",
+		"c=IN IP4 0.0.0.0",
+		"a=recvonly",
+		"a=candidate:1 1 udp 16777215 192.0.2.1 50000 typ relay raddr 127.0.0.1 rport 50000",
+		"",
+	}, "\r\n")
+	req := Request{SDP: offerSDP}
+
+	t.Setenv("PAIRFOB_TURN_URL", "")
+	if err := validateOffer(req); err == nil {
+		t.Fatal("expected relay offer to be rejected when TURN is not configured")
+	}
+
+	t.Setenv("PAIRFOB_TURN_URL", "turn:turn.example.com:3478")
+	if err := validateOffer(req); err != nil {
+		t.Fatalf("expected relay offer to be accepted when opt-in TURN is configured, got %v", err)
 	}
 }

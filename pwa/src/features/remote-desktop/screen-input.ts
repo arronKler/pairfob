@@ -1,7 +1,30 @@
 import type { DesktopEvent } from "../../lib/protocol/remote-desktop";
 import { pictureBox, type ScreenPoint } from "./trackpad-aim";
 
+function eventModifiers(e: KeyboardEvent): number {
+  return (e.shiftKey ? 1 : 0) + (e.ctrlKey ? 2 : 0) + (e.altKey ? 4 : 0) + (e.metaKey ? 8 : 0);
+}
+
 type Button = "left" | "right" | "middle";
+
+const HARDWARE_KEY_CODES = new Set([
+  "KeyA", "KeyB", "KeyC", "KeyD", "KeyE", "KeyF", "KeyG", "KeyH", "KeyI", "KeyJ",
+  "KeyK", "KeyL", "KeyM", "KeyN", "KeyO", "KeyP", "KeyQ", "KeyR", "KeyS", "KeyT",
+  "KeyU", "KeyV", "KeyW", "KeyX", "KeyY", "KeyZ",
+  "Digit0", "Digit1", "Digit2", "Digit3", "Digit4", "Digit5", "Digit6", "Digit7", "Digit8", "Digit9",
+  "Equal", "Minus", "BracketRight", "BracketLeft", "Quote", "Semicolon", "Backslash",
+  "Comma", "Slash", "Period", "Enter", "Tab", "Space", "Backquote", "Backspace", "Escape",
+  "MetaRight", "MetaLeft", "ShiftLeft", "CapsLock", "AltLeft", "ControlLeft",
+  "ShiftRight", "AltRight", "ControlRight",
+  "Home", "PageUp", "Delete", "End", "PageDown",
+  "ArrowLeft", "ArrowRight", "ArrowDown", "ArrowUp",
+  "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12",
+]);
+
+const MODIFIER_KEY_CODES = new Set([
+  "MetaRight", "MetaLeft", "ShiftLeft", "CapsLock", "AltLeft", "ControlLeft",
+  "ShiftRight", "AltRight", "ControlRight",
+]);
 
 /** Convert the contained video, including portrait displays, into host coordinates. */
 export function screenPoint(rect: DOMRect, width: number, height: number, x: number, y: number, clamp = false): ScreenPoint | null {
@@ -22,6 +45,7 @@ export function attachScreenInput(video: HTMLVideoElement, send: (event: Desktop
   let dragTimer: ReturnType<typeof setTimeout> | undefined;
   let moved = false, multi = false;
   const touches = new Map<number, { x: number; y: number }>();
+  const heldCodes = new Set<string>();
   let origin = { x: 0, y: 0 };
   const point = (e: MouseEvent, clamp = false) => screenPoint(video.getBoundingClientRect(),
     video.videoWidth, video.videoHeight, e.clientX, e.clientY, clamp);
@@ -89,9 +113,19 @@ export function attachScreenInput(video: HTMLVideoElement, send: (event: Desktop
     release();
   }, options);
   const cancel = () => { touches.clear(); multi = true; release(); aim?.hide(); };
+  const releaseKeys = () => {
+    if (!heldCodes.size) return;
+    heldCodes.clear();
+    send({ kind: "release" });
+  };
+  const releaseAll = () => { cancel(); releaseKeys(); };
   video.addEventListener("pointercancel", cancel, options);
   video.addEventListener("lostpointercapture", e => { if (touches.has(e.pointerId) || button) cancel(); }, options);
-  video.addEventListener("blur", cancel, options);
+  video.addEventListener("blur", releaseAll, options);
+  if (typeof window !== "undefined") window.addEventListener("blur", releaseAll, options);
+  if (typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", () => { if (document.hidden) releaseAll(); }, options);
+  }
   video.addEventListener("wheel", e => {
     const pt = point(e); if (!pt) return;
     e.preventDefault();
@@ -99,16 +133,43 @@ export function attachScreenInput(video: HTMLVideoElement, send: (event: Desktop
     send({ kind: "scroll", ...pt, dx: scroll(e.deltaX * scale), dy: scroll(e.deltaY * scale) });
   }, { ...options, passive: false });
   video.addEventListener("keydown", e => {
-    if (e.isComposing || ["Shift","Control","Alt","Meta","Dead","Process"].includes(e.key)) return;
+    if (e.isComposing || e.keyCode === 229 || ["Dead", "Process", "Unidentified"].includes(e.key)) return;
     // Keep a keyboard-only route out of the captured screen.
     if (e.key === "Tab" && e.shiftKey) return;
     e.preventDefault();
+    if (e.repeat) return;
+    const modifiers = eventModifiers(e);
+    if (e.code && HARDWARE_KEY_CODES.has(e.code)) {
+      if (heldCodes.has(e.code)) return;
+      const printable = e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey ? e.key : undefined;
+      const event: DesktopEvent = printable
+        ? { kind: "keydown", code: e.code, modifiers, text: printable }
+        : { kind: "keydown", code: e.code, modifiers };
+      if (send(event)) heldCodes.add(e.code);
+      return;
+    }
     if (e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey) send({ kind: "text", text: e.key });
-    else send({ kind: "key", code: e.code, modifiers: +e.shiftKey + 2*+e.ctrlKey + 4*+e.altKey + 8*+e.metaKey });
+    else if (e.code && e.code.length <= 32) send({ kind: "key", code: e.code, modifiers });
   }, options);
+  const handleKeyUp = (e: KeyboardEvent) => {
+    if (!e.code || !heldCodes.delete(e.code)) return;
+    e.preventDefault();
+    const modifiers = eventModifiers(e);
+    send({ kind: "keyup", code: e.code, modifiers });
+    // macOS browsers swallow keyup for non-modifier keys released while Command is held.
+    if (e.code === "MetaLeft" || e.code === "MetaRight") {
+      for (const code of [...heldCodes]) {
+        if (MODIFIER_KEY_CODES.has(code)) continue;
+        heldCodes.delete(code);
+        send({ kind: "keyup", code, modifiers });
+      }
+    }
+  };
+  video.addEventListener("keyup", handleKeyUp, options);
+  if (typeof window !== "undefined") window.addEventListener("keyup", handleKeyUp, options);
   return {
     position: () => cursor,
     rightClick() { send({ kind: "down", ...cursor, button: "right" }); send({ kind: "up", ...cursor, button: "right" }); },
-    detach() { cancel(); controller.abort(); },
+    detach() { releaseAll(); controller.abort(); },
   };
 }

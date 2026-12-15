@@ -6,6 +6,20 @@ describe("origin config", () => {
   test("parses protocol 2 only", () => {
     expect(parseOriginConfig({ protocol: 2, build: "abc", p2p: true })).toEqual({ protocol: 2, build: "abc", p2p: true });
     expect(parseOriginConfig({ protocol: 2, build: "old" })).toEqual({ protocol: 2, build: "old", p2p: false });
+    expect(parseOriginConfig({
+      protocol: 2,
+      build: "self",
+      p2p: true,
+      ice_servers: [{ urls: "turn:turn.example.com:3478", username: "u", credential: "p" }],
+    })).toEqual({
+      protocol: 2,
+      build: "self",
+      p2p: true,
+      iceServers: [{ urls: "turn:turn.example.com:3478", username: "u", credential: "p" }],
+    });
+    expect(parseOriginConfig({ protocol: 2, build: "empty", ice_servers: [] })).toEqual({ protocol: 2, build: "empty", p2p: false });
+    expect(() => parseOriginConfig({ protocol: 2, build: "bad-ice", ice_servers: "nope" })).toThrow(ProtocolError);
+    expect(() => parseOriginConfig({ protocol: 2, build: "bad-ice", ice_servers: [{}] })).toThrow(ProtocolError);
     expect(() => parseOriginConfig({ protocol: 2, build: "bad", p2p: 1 })).toThrow(ProtocolError);
     expect(() => parseOriginConfig({ protocol: 1, build: "dev" })).toThrow(ProtocolError);
     expect(() => parseOriginConfig({ protocol: 3, build: "x" })).toThrow(ProtocolError);

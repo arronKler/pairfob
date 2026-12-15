@@ -6,7 +6,7 @@ toolchain go1.26.11
 
 require (
 	github.com/charmbracelet/bubbletea v1.3.10
-	github.com/gorilla/websocket v1.5.3
+	github.com/gorilla/websocket v1.5.4-0.20240701034025-d67f41855da4
 	github.com/pion/ice/v4 v4.4.0
 	github.com/pion/rtcp v1.2.17
 	github.com/pion/rtp v1.10.5

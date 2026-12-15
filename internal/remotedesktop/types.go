@@ -64,15 +64,20 @@ func (p Event) Valid() bool {
 		return point && p.DX >= -1500 && p.DX <= 1500 && p.DY >= -1500 && p.DY <= 1500
 	case "text":
 		return len(p.Text) > 0 && len(p.Text) <= 4096 && utf8.ValidString(p.Text)
-	case "key":
-		return len(p.Code) > 0 && len(p.Code) <= 32 && p.Modifiers >= 0 && p.Modifiers <= 15
+	case "key", "keydown", "keyup":
+		return len(p.Code) > 0 && len(p.Code) <= 32 && p.Modifiers >= 0 && p.Modifiers <= 15 && len(p.Text) <= 4096 && utf8.ValidString(p.Text)
 	case "release":
 		return true
 	}
 	return false
 }
 
-var ErrUnavailable = errors.New("remote desktop is disabled or unavailable")
+const MaxClipboardBytes = 256 * 1024
+
+var (
+	ErrUnavailable       = errors.New("remote desktop is disabled or unavailable")
+	ErrClipboardTooLarge = errors.New("clipboard text exceeds 256 KiB")
+)
 
 // IsKnownReason reports whether code is a recognized structured desktop stop/failure reason.
 func IsKnownReason(code string) bool {

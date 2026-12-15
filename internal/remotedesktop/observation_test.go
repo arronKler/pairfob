@@ -96,3 +96,25 @@ func TestDesktopObservedIdleKeepsOnePresentedFrame(t *testing.T) {
 		}
 	}
 }
+
+func TestMediaReconnectRequiresNewNativeObservation(t *testing.T) {
+	v := videoObservation{requests: make(chan uint64, 1)}
+	f := newVideoFeedback("balanced")
+	now := time.Now()
+	v.sent(1, 456, 0)
+	v.observe(now, true, false, f)
+	old := <-v.requests
+	v.capture(1, old, 0)
+	if !v.observe(now, true, false, f).Healthy {
+		t.Fatal("missing initial proof")
+	}
+	v.reconnected()
+	v.capture(1, old, 0)
+	if v.observe(now.Add(time.Second), true, false, f).Healthy {
+		t.Fatal("pre-disconnect observation authorized the recovered stream")
+	}
+	v.capture(1, <-v.requests, 0)
+	if !v.observe(now.Add(time.Second), true, false, f).Healthy {
+		t.Fatal("new observation did not establish recovery")
+	}
+}

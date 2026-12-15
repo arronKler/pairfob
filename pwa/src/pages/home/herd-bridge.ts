@@ -244,6 +244,8 @@ export function readHerdHost(status: HerdStatus): HerdHostView {
     p2pEnabled: connection.p2pEnabled,
     networkMode: connection.networkMode,
     lastP2PAttempt: connection.lastP2PAttempt,
+    lastP2PFailure: connection.lastP2PFailure,
+    lastP2PCandidates: connection.lastP2PCandidates,
   });
   // The rail's head: the green dot already says connected, and the path in use
   // comes before the preference it fell back from.

@@ -75,3 +75,55 @@ test("trackpad feedback follows only accepted touch coordinates across letterbox
     }
   } finally { input.detach(); }
 });
+
+test("hardware keyboard sends keydown/keyup with repeat filtering, preserves soft text, and releases on blur/hidden", () => {
+  const video = Object.assign(new EventTarget(), {
+    videoWidth: 1920, videoHeight: 1080, clientWidth: 960, clientHeight: 540,
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 960, height: 540 }),
+    setPointerCapture: () => {},
+    focus: () => {},
+  });
+  const events: DesktopEvent[] = [];
+  const input = attachScreenInput(video as unknown as HTMLVideoElement, e => { events.push(e); return true; }, false);
+  const key = (type: string, init: Record<string, unknown>) => {
+    const ev = Object.assign(new Event(type, { cancelable: true }), init);
+    video.dispatchEvent(ev);
+    return ev;
+  };
+  try {
+    // Physical key press + auto-repeat suppression + release
+    key("keydown", { key: "w", code: "KeyW", repeat: false });
+    key("keydown", { key: "w", code: "KeyW", repeat: true });
+    key("keydown", { key: "w", code: "KeyW", repeat: true });
+    key("keyup", { key: "w", code: "KeyW" });
+    expect(events.splice(0)).toEqual([
+      { kind: "keydown", code: "KeyW", modifiers: 0, text: "w" },
+      { kind: "keyup", code: "KeyW", modifiers: 0 },
+    ]);
+
+    // Modifier key hold + Command keyup flushes swallowed non-modifier keys
+    key("keydown", { key: "Meta", code: "MetaLeft", metaKey: true });
+    key("keydown", { key: "a", code: "KeyA", metaKey: true });
+    key("keyup", { key: "Meta", code: "MetaLeft", metaKey: false });
+    expect(events.splice(0)).toEqual([
+      { kind: "keydown", code: "MetaLeft", modifiers: 8 },
+      { kind: "keydown", code: "KeyA", modifiers: 8 },
+      { kind: "keyup", code: "MetaLeft", modifiers: 0 },
+      { kind: "keyup", code: "KeyA", modifiers: 0 },
+    ]);
+
+    // Soft-keyboard / unmapped key keeps text intact; composing keys are ignored
+    key("keydown", { key: "é", code: "" });
+    key("keydown", { key: "Process", code: "KeyA", isComposing: true });
+    expect(events.splice(0)).toEqual([{ kind: "text", text: "é" }]);
+
+    // Blur while a key is held sends release and clears held state so no stale keyup follows
+    key("keydown", { key: "Shift", code: "ShiftLeft", shiftKey: true });
+    video.dispatchEvent(new Event("blur"));
+    key("keyup", { key: "Shift", code: "ShiftLeft", shiftKey: false });
+    expect(events.splice(0)).toEqual([
+      { kind: "keydown", code: "ShiftLeft", modifiers: 1 },
+      { kind: "release" },
+    ]);
+  } finally { input.detach(); }
+});

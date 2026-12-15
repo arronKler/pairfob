@@ -62,3 +62,64 @@ test("desktop heartbeat negotiates observation with zero-safe RTP timestamps", a
   expect(calls[1]).toMatchObject({ observe: true, keyframe: true });
   expect(() => readDesktopObservation({ rtp_time: -1, healthy: true })).toThrow("bad_response");
 });
+
+test("desktop opens use an ordered namespace unique to each direct epoch", async () => {
+  const ids: string[] = [];
+  const transport = { kind: "p2p", async rpc(_: string, params: object) {
+    ids.push((params as { operation_id: string }).operation_id);
+    return { sdp: "answer", display: "Mac", control: false, audio: false };
+  } };
+  for (let i = 0; i < 150; i++) {
+    await bindDesktop(() => transport).open("offer", false, false, "balanced");
+  }
+  const prefix = ids[0].slice(0, -1);
+  expect(prefix).toMatch(/^op_rd1_[A-Za-z0-9_-]{16}_$/);
+  expect(ids).toEqual(Array.from({ length: 150 }, (_, i) => prefix + (i + 1)));
+  const replacement = { ...transport };
+  await bindDesktop(() => replacement).open("offer", false, false, "balanced");
+  expect(ids.at(-1)).toMatch(/^op_rd1_[A-Za-z0-9_-]{16}_1$/);
+  expect(ids.at(-1)).not.toBe(ids[0]);
+});
+
+test("desktop restart and bidirectional clipboard RPCs match wire contracts and enforce limits", async () => {
+  const calls: Array<{ op: string; params: Record<string, unknown> }> = [];
+  let closed = false;
+  const transport = {
+    kind: "p2p",
+    async rpc(op: string, params: Record<string, unknown>) {
+      calls.push({ op, params });
+      if (op === "DesktopOpen") return { sdp: "answer", display: "Mac", control: true, audio: false };
+      if (op === "DesktopRestart") return { sdp: "restart-answer" };
+      if (op === "DesktopClipboardRead") return { text: "hello from mac" };
+      return {};
+    },
+  };
+  const desktop = bindDesktop(() => (closed ? null : transport));
+  await desktop.open("offer", true, false, "balanced");
+  const openId = calls[0].params.operation_id;
+
+  expect(await desktop.restart("restart-offer")).toEqual({ sdp: "restart-answer" });
+  expect(calls[1]).toEqual({ op: "DesktopRestart", params: { desktop_id: openId, sdp: "restart-offer" } });
+
+  expect(await desktop.clipboardRead()).toBe("hello from mac");
+  expect(calls[2]).toEqual({ op: "DesktopClipboardRead", params: { desktop_id: openId } });
+
+  await desktop.clipboardWrite("paste to mac");
+  expect(calls[3].op).toBe("DesktopClipboardWrite");
+  expect(calls[3].params.desktop_id).toBe(openId);
+  expect(calls[3].params.text).toBe("paste to mac");
+  expect(calls[3].params.operation_id).toMatch(/^op_[A-Za-z0-9_-]{16,128}$/);
+
+  await expect(desktop.clipboardWrite("x".repeat(256 * 1024 + 1))).rejects.toMatchObject({ code: "too_large" });
+
+  await desktop.input({ kind: "keydown", code: "ShiftLeft", modifiers: 1 });
+  await desktop.input({ kind: "keyup", code: "ShiftLeft", modifiers: 0 });
+  expect(calls[4].params).toMatchObject({ event: { kind: "keydown", code: "ShiftLeft", modifiers: 1 } });
+  expect(calls[5].params).toMatchObject({ event: { kind: "keyup", code: "ShiftLeft", modifiers: 0 } });
+
+  await desktop.close();
+  await expect(desktop.restart("after-close")).rejects.toThrow("disconnected");
+  await expect(desktop.clipboardRead()).rejects.toThrow("disconnected");
+  await expect(desktop.clipboardWrite("x")).rejects.toThrow("disconnected");
+  closed = true;
+});

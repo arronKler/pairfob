@@ -18,6 +18,7 @@ export { isAutoRetryableDesktopError, parseDesktopReason, type DesktopReasonKind
 export type StreamPhase = "preflight" | "connecting" | "live" | "reconnecting" | "disconnected";
 
 const AUTO_RECONNECT_DELAYS_MS = [800, 1500, 2500, 4000] as const;
+const STABLE_PLAYBACK_MS = 10_000;
 export const MAX_AUTO_RECONNECT_ATTEMPTS = AUTO_RECONNECT_DELAYS_MS.length;
 
 type WakeLockSentinelLike = {
@@ -32,6 +33,7 @@ type NavigatorWithWakeLock = Navigator & {
 };
 
 type UseDesktopSessionArgs = {
+  hostId?: string;
   session: LiveSession | null;
   direct: boolean;
   canView: boolean;
@@ -41,6 +43,7 @@ type UseDesktopSessionArgs = {
 };
 
 export function useDesktopSession({
+  hostId,
   session,
   direct,
   canView,
@@ -58,7 +61,8 @@ export function useDesktopSession({
   const connRef = useRef<DesktopConnection | null>(null);
   const inputRef = useRef<ReturnType<typeof attachScreenInput> | null>(null);
   const attemptRef = useRef(0);
-  const manualStopRef = useRef(false);
+  const lastHostRef = useRef(hostId);
+  const waitingForUserRef = useRef(false);
   const resumeOnVisibleRef = useRef(false);
   const autoRetryCountRef = useRef(0);
   const reconnectTimerRef = useRef(0);
@@ -87,8 +91,8 @@ export function useDesktopSession({
   const effectiveMode: DesktopMode = canControl ? mode : "view";
   const effectiveAudio = canAudio && audioEnabled;
 
-  const latestRef = useRef({ canStart, effectiveMode, quality, effectiveAudio, phase, error, reasonKind });
-  latestRef.current = { canStart, effectiveMode, quality, effectiveAudio, phase, error, reasonKind };
+  const latestRef = useRef({ canStart, effectiveMode, quality, effectiveAudio, phase });
+  latestRef.current = { canStart, effectiveMode, quality, effectiveAudio, phase };
 
   const clearReconnectTimer = useCallback(() => {
     if (!reconnectTimerRef.current) return;
@@ -110,9 +114,9 @@ export function useDesktopSession({
   const stopStream = useCallback((nextPhase: StreamPhase, nextError = "", manual = false) => {
     attemptRef.current += 1;
     clearReconnectTimer();
-    manualStopRef.current = manual;
     streamGrantedControlRef.current = false;
     if (manual) {
+      waitingForUserRef.current = true;
       resumeOnVisibleRef.current = false;
       autoRetryCountRef.current = 0;
       setReconnectAttempt(0);
@@ -136,15 +140,16 @@ export function useDesktopSession({
     nextMode: DesktopMode,
     nextQuality: DesktopQuality,
     nextAudio: boolean,
-    preserveRetry?: boolean,
+    automatic?: boolean,
   ) => Promise<void>>(async () => {});
 
   const startStream = useCallback(async (
     nextMode: DesktopMode,
     nextQuality: DesktopQuality,
     nextAudio: boolean,
-    preserveRetry = false,
+    automatic = false,
   ) => {
+    if (automatic && waitingForUserRef.current) return;
     clearReconnectTimer();
     if (!direct || !canView || !session?.desktop || !videoRef.current) {
       setPhase("preflight");
@@ -155,10 +160,10 @@ export function useDesktopSession({
     previous?.close();
 
     const token = ++attemptRef.current;
-    manualStopRef.current = false;
+    waitingForUserRef.current = false;
     resumeOnVisibleRef.current = false;
     streamGrantedControlRef.current = false;
-    if (!preserveRetry) {
+    if (!automatic) {
       autoRetryCountRef.current = 0;
       setReconnectAttempt(0);
     }
@@ -170,11 +175,12 @@ export function useDesktopSession({
     setDragLock(false);
     setDisplayName("");
     setConnectingStep("p2p");
-    setPhase(preserveRetry ? "reconnecting" : "connecting");
+    setPhase(automatic && autoRetryCountRef.current > 0 ? "reconnecting" : "connecting");
 
     let live: DesktopConnection | undefined;
     const fail = (message: string, code?: string) => {
       if (attemptRef.current !== token) return;
+      const failedAttempt = ++attemptRef.current;
       connRef.current = null;
       streamGrantedControlRef.current = false;
       releaseDragLock();
@@ -186,37 +192,22 @@ export function useDesktopSession({
       const parsed = parseDesktopReason(message, code);
       const cleanMessage = parsed.cleanMessage || message;
 
-      if (manualStopRef.current) {
-        setReasonKind(null);
-        setPhase("disconnected");
-        setError(cleanMessage);
-        return;
-      }
-      if (document.hidden) {
-        resumeOnVisibleRef.current = true;
-        setReasonKind(parsed.kind);
-        setPhase("disconnected");
-        setError(cleanMessage);
-        return;
-      }
-      if (!latestRef.current.canStart) {
-        setReasonKind(null);
-        setPhase("preflight");
-        setError("");
-        return;
-      }
       const retryable = isAutoRetryableDesktopError(message, code);
       if (retryable && autoRetryCountRef.current < MAX_AUTO_RECONNECT_ATTEMPTS) {
-        const nextAttempt = autoRetryCountRef.current + 1;
-        autoRetryCountRef.current = nextAttempt;
-        const delayMs = AUTO_RECONNECT_DELAYS_MS[nextAttempt - 1] ?? 4000;
+        const nextAttempt = ++autoRetryCountRef.current;
+        const delayMs = AUTO_RECONNECT_DELAYS_MS[nextAttempt - 1]!;
         setReconnectAttempt(nextAttempt);
         setReasonKind(parsed.kind);
         setError(cleanMessage);
+        if (document.hidden) {
+          resumeOnVisibleRef.current = true;
+          setPhase("disconnected");
+          return;
+        }
         setPhase("reconnecting");
         reconnectTimerRef.current = window.setTimeout(() => {
           reconnectTimerRef.current = 0;
-          if (attemptRef.current !== token || manualStopRef.current) return;
+          if (attemptRef.current !== failedAttempt || waitingForUserRef.current) return;
           if (document.hidden) {
             resumeOnVisibleRef.current = true;
             return;
@@ -228,8 +219,8 @@ export function useDesktopSession({
         return;
       }
 
-      autoRetryCountRef.current = 0;
-      setReconnectAttempt(0);
+      waitingForUserRef.current = true;
+      resumeOnVisibleRef.current = false;
       setReasonKind(parsed.kind);
       setPhase("disconnected");
       setError(cleanMessage);
@@ -274,21 +265,62 @@ export function useDesktopSession({
   }, [clearReconnectTimer]);
 
   useEffect(() => {
-    manualStopRef.current = false;
-    autoRetryCountRef.current = 0;
-    streamGrantedControlRef.current = false;
-    setReconnectAttempt(0);
-    clearReconnectTimer();
-    setPhase("preflight");
-    setError("");
-    setReasonKind(null);
+    if (hostId && hostId !== lastHostRef.current) {
+      lastHostRef.current = hostId;
+      waitingForUserRef.current = false;
+      autoRetryCountRef.current = 0;
+      setReconnectAttempt(0);
+    }
+    if (!waitingForUserRef.current) {
+      setPhase("preflight");
+      setError("");
+      setReasonKind(null);
+    }
     return () => {
-      if (connRef.current) stopStream("preflight");
+      if (connRef.current?.confirmingEnd) {
+        // Replacing the control session loses the pending answer about who stopped sharing.
+        stopStream("disconnected", t("desktop.ended"), true);
+      } else if (connRef.current || reconnectTimerRef.current) {
+        stopStream("preflight");
+      }
     };
-  }, [session, direct, clearReconnectTimer, stopStream]);
+  }, [hostId, session, direct, stopStream]);
+
+  useEffect(() => {
+    const active = connRef.current;
+    if (!active || phase !== "live" || stalled || reconnectAttempt === 0) return;
+    // A playing event can precede the first frame. Sample the same evidence
+    // used for input, and discard any gap while the browser was suspended.
+    let healthySince: number | undefined;
+    let lastCheck = performance.now();
+    let timer: number;
+    const check = () => {
+      const now = performance.now();
+      if (active !== connRef.current) return;
+      if (now - lastCheck > 2500) healthySince = undefined;
+      lastCheck = now;
+      if (document.hidden || !active.hasHealthyPlayback()) {
+        healthySince = undefined;
+      } else {
+        healthySince ??= now;
+        if (now - healthySince >= STABLE_PLAYBACK_MS) {
+          autoRetryCountRef.current = 0;
+          setReconnectAttempt(0);
+          return;
+        }
+      }
+      timer = window.setTimeout(check, 1000);
+    };
+    check();
+    return () => window.clearTimeout(timer);
+  }, [phase, stalled, reconnectAttempt]);
 
   useEffect(() => {
     if (!canStart) {
+      if (waitingForUserRef.current) {
+        setPhase("disconnected");
+        return;
+      }
       if (connRef.current || phase === "live" || phase === "connecting" || phase === "reconnecting") {
         stopStream("preflight");
       } else if (phase !== "disconnected") {
@@ -297,16 +329,16 @@ export function useDesktopSession({
       return;
     }
     if (document.hidden) {
-      if (!manualStopRef.current) resumeOnVisibleRef.current = true;
+      if (phase === "preflight" && !waitingForUserRef.current) resumeOnVisibleRef.current = true;
       return;
     }
-    if (phase === "preflight" && !manualStopRef.current && !connRef.current) {
+    if (phase === "preflight" && !waitingForUserRef.current && !connRef.current) {
       const nextMode = canControl ? prefs.defaultMode : "view";
       const nextAudio = canAudio && prefs.defaultAudio;
       setMode(nextMode);
       setQuality(prefs.defaultQuality);
       setAudioEnabled(nextAudio);
-      void startStream(nextMode, prefs.defaultQuality, nextAudio);
+      void startStream(nextMode, prefs.defaultQuality, nextAudio, true);
     }
   }, [canStart, canControl, canAudio, phase, prefs.defaultMode, prefs.defaultQuality, prefs.defaultAudio, startStream, stopStream]);
 
@@ -316,7 +348,7 @@ export function useDesktopSession({
       connRef.current?.send({ kind: "release" });
     }
     function pauseForBackground() {
-      if (manualStopRef.current) return;
+      if (waitingForUserRef.current || connRef.current?.confirmingEnd) return;
       const cur = latestRef.current;
       const wasActive = Boolean(connRef.current || reconnectTimerRef.current || cur.phase === "live" || cur.phase === "connecting" || cur.phase === "reconnecting");
       if (!wasActive) return;
@@ -324,26 +356,29 @@ export function useDesktopSession({
       stopStream("disconnected", t("desktop.ended"), false);
     }
     function resumeFromBackground() {
-      if (document.hidden || manualStopRef.current) return;
+      if (document.hidden || waitingForUserRef.current) return;
       if (!resumeOnVisibleRef.current) return;
       const cur = latestRef.current;
       if (!cur.canStart) return;
       resumeOnVisibleRef.current = false;
-      void startStreamRef.current(cur.effectiveMode, cur.quality, cur.effectiveAudio, false);
+      void startStreamRef.current(cur.effectiveMode, cur.quality, cur.effectiveAudio, true);
     }
     function onVisibility() {
-      if (document.hidden) pauseForBackground();
-      else resumeFromBackground();
+      if (document.hidden) {
+        releaseInputsOnBlur();
+        pauseForBackground();
+      } else {
+        resumeFromBackground();
+      }
     }
     function onOnline() {
-      if (document.hidden || manualStopRef.current) return;
+      if (document.hidden || waitingForUserRef.current) return;
       const cur = latestRef.current;
       if (!cur.canStart) return;
-      if (
-        cur.phase === "reconnecting"
-        || (cur.phase === "disconnected" && cur.reasonKind === null && isAutoRetryableDesktopError(cur.error))
-      ) {
-        void startStreamRef.current(cur.effectiveMode, cur.quality, cur.effectiveAudio, false);
+      // An online signal can expedite a scheduled retry, but cannot allocate
+      // a fresh budget, replace an in-flight open, or revive a final failure.
+      if (reconnectTimerRef.current && !connRef.current) {
+        void startStreamRef.current(cur.effectiveMode, cur.quality, cur.effectiveAudio, true);
       }
     }
     document.addEventListener("visibilitychange", onVisibility);
@@ -518,15 +553,26 @@ export function useDesktopSession({
   }
 
   function markPlaying() {
-    if (!connRef.current) return;
-    autoRetryCountRef.current = 0;
+    if (!connRef.current || connRef.current.confirmingEnd) return;
     resumeOnVisibleRef.current = false;
-    setReconnectAttempt(0);
     setError("");
     setReasonKind(null);
     setPhase("live");
     if (effectiveAudio && videoRef.current?.muted) setMuted(true);
   }
+
+  const readMacClipboard = useCallback(async (): Promise<string> => {
+    const conn = connRef.current;
+    if (!conn) throw new ProtocolError("disconnected");
+    return conn.readClipboard();
+  }, []);
+
+  const writeMacClipboard = useCallback(async (text: string): Promise<void> => {
+    const conn = connRef.current;
+    if (!conn) throw new ProtocolError("disconnected");
+    if (latestRef.current.effectiveMode !== "control") throw new ProtocolError("forbidden");
+    await conn.writeClipboard(text);
+  }, []);
 
   return {
     prefs,
@@ -566,6 +612,8 @@ export function useDesktopSession({
     handleToggleDragLock,
     handleToggleFullscreen,
     handleRightClick,
+    readMacClipboard,
+    writeMacClipboard,
     updateCursor,
     markPlaying,
   };

@@ -2,6 +2,7 @@ import { b64url, hexToBytes } from "./bytes.ts";
 import { recordConnectionDiagnostic } from "./connection-diagnostics.ts";
 import { DataFrameChannel } from "./data-channel.ts";
 import { ProtocolError } from "./errors.ts";
+import { directIceServers } from "./ice-servers.ts";
 import { isRecord } from "./session-message.ts";
 
 const DIRECT_NEGOTIATION_MS = 8_000;
@@ -38,11 +39,33 @@ export type DirectFailureDiagnostic =
   | "probe"
   | "unknown";
 
+export type DirectCandidateSummary = {
+  host: number;
+  srflx: number;
+  relay: number;
+};
+
+export function summarizeDirectCandidates(sdp: string | undefined | null): DirectCandidateSummary {
+  const summary: DirectCandidateSummary = { host: 0, srflx: 0, relay: 0 };
+  if (!sdp) return summary;
+  const linePattern = /^a=candidate:.*\btyp (host|srflx|relay)(?: |\t|$)/;
+  for (const line of sdp.split(/\r?\n/)) {
+    const match = linePattern.exec(line);
+    if (!match) continue;
+    const kind = match[1];
+    if (kind === "host") summary.host++;
+    else if (kind === "srflx") summary.srflx++;
+    else if (kind === "relay") summary.relay++;
+  }
+  return summary;
+}
+
 export class DirectError extends ProtocolError {
   constructor(
     public readonly diagnostic: DirectFailureDiagnostic,
     message: string,
     code = "p2p_unavailable",
+    public readonly candidates?: DirectCandidateSummary,
   ) {
     super(code, message);
     this.name = "DirectError";
@@ -53,12 +76,23 @@ export function asDirectError(
   error: unknown,
   diagnostic: DirectFailureDiagnostic,
   message: string,
+  candidates?: DirectCandidateSummary,
 ): DirectError {
-  if (error instanceof DirectError) return error;
-  if (typeof DOMException !== "undefined" && error instanceof DOMException && error.name === "AbortError") {
-    return new DirectError("cancelled", "P2P 协商已取消");
+  if (error instanceof DirectError) {
+    if (candidates && !error.candidates) {
+      return new DirectError(error.diagnostic, error.message, error.code, candidates);
+    }
+    return error;
   }
-  return new DirectError(diagnostic, message, error instanceof ProtocolError ? error.code : undefined);
+  if (typeof DOMException !== "undefined" && error instanceof DOMException && error.name === "AbortError") {
+    return new DirectError("cancelled", "P2P 协商已取消", undefined, candidates);
+  }
+  return new DirectError(
+    diagnostic,
+    message,
+    error instanceof ProtocolError ? error.code : undefined,
+    candidates,
+  );
 }
 
 export function directFailureDiagnostic(error: unknown): DirectFailureDiagnostic {
@@ -75,6 +109,7 @@ export type DirectOffer = {
   attemptId: string;
   sdp: string;
   iceGathering: DirectICEGathering;
+  candidates?: DirectCandidateSummary;
   accept(answer: DirectAnswer, signal?: AbortSignal): Promise<DataFrameChannel>;
   close(): void;
 };
@@ -127,7 +162,7 @@ export function waitForDirectICE(
     const finishComplete = () => {
       sawCandidate = sawCandidate || hasICECandidate(peer);
       if (sawCandidate) finish("complete");
-      else fail(new DirectError("ice_failed", "P2P 未找到可用 ICE 候选"));
+      else fail(new DirectError("ice_failed", "P2P 未找到可用 ICE 候选", "p2p_unavailable", summarizeDirectCandidates(peer.localDescription?.sdp)));
     };
     const early = () => {
       if (settled) return;
@@ -157,13 +192,15 @@ export function waitForDirectICE(
       sawCandidate = sawCandidate || hasICECandidate(peer);
       if (peer.iceGatheringState === "complete") finishComplete();
       else if (sawCandidate) finish("partial");
-      else fail(new DirectError("ice_timeout", "P2P ICE 候选收集超时"));
+      else fail(new DirectError("ice_timeout", "P2P ICE 候选收集超时", "p2p_unavailable", summarizeDirectCandidates(peer.localDescription?.sdp)));
     }, timeoutMs);
     localTimer = globalThis.setTimeout(() => {
       localDue = true;
       early();
     }, pace.localMs);
-    if (peer.iceGatheringState === "complete") finishComplete();
+    // On restart Chromium can resolve setLocalDescription before it changes
+    // the previous generation's "complete" state to "gathering".
+    if (peer.iceGatheringState === "complete" && (sawCandidate || !peer.currentRemoteDescription)) finishComplete();
     else early();
   });
 }
@@ -265,7 +302,7 @@ export async function createDirectOffer(signal?: AbortSignal): Promise<DirectOff
   const attemptId = newDirectAttemptId();
   let peer: RTCPeerConnection;
   try {
-    peer = new RTCPeerConnection({ iceServers: [{ urls: "stun:stun.cloudflare.com:3478" }] });
+    peer = new RTCPeerConnection({ iceServers: directIceServers() });
   } catch (error) {
     throw asDirectError(error, "offer", "P2P 初始化失败");
   }
@@ -292,6 +329,7 @@ export async function createDirectOffer(signal?: AbortSignal): Promise<DirectOff
     const iceGathering = await waitForDirectICE(peer, signal);
     const sdp = peer.localDescription?.sdp;
     if (!sdp || sdp.length > MAX_SDP_BYTES) throw new DirectError("offer", "P2P offer 无效");
+    const candidates = summarizeDirectCandidates(sdp);
     return {
       attemptId,
       get sdp() {
@@ -300,21 +338,30 @@ export async function createDirectOffer(signal?: AbortSignal): Promise<DirectOff
         return current;
       },
       iceGathering,
+      candidates,
       close,
       accept: async (answer, acceptSignal = signal) => {
-        if (answer.attemptId !== attemptId) throw new DirectError("answer", "P2P attempt_id 不匹配", "bad_message");
+        const currentCandidates = summarizeDirectCandidates(peer.localDescription?.sdp);
+        if (answer.attemptId !== attemptId) {
+          throw new DirectError("answer", "P2P attempt_id 不匹配", "bad_message", currentCandidates);
+        }
         try {
           await peer.setRemoteDescription({ type: "answer", sdp: answer.sdp });
         } catch (error) {
-          throw asDirectError(error, "answer", "P2P answer 设置失败");
+          throw asDirectError(error, "answer", "P2P answer 设置失败", currentCandidates);
         }
-        await waitForOpen(channel, acceptSignal);
+        try {
+          await waitForOpen(channel, acceptSignal);
+        } catch (error) {
+          throw asDirectError(error, "channel_failed", "P2P DataChannel 建立失败", summarizeDirectCandidates(peer.localDescription?.sdp));
+        }
         return new DataFrameChannel(channel, peer);
       },
     };
   } catch (error) {
+    const currentCandidates = summarizeDirectCandidates(peer.localDescription?.sdp);
     close();
-    throw asDirectError(error, "offer", "P2P offer 生成失败");
+    throw asDirectError(error, "offer", "P2P offer 生成失败", currentCandidates);
   } finally {
     signal?.removeEventListener("abort", close);
   }

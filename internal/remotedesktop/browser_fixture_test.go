@@ -20,6 +20,7 @@ import (
 type desktopFixtureSession struct {
 	mu                        sync.Mutex
 	end                       context.CancelFunc
+	peer                      *mediaPeer
 	mode                      string
 	observe, missing, refresh bool
 	since                     time.Time
@@ -85,7 +86,7 @@ func TestDesktopBrowserFixture(t *testing.T) {
 			http.Error(w, "POST required", 405)
 			return
 		}
-		if r.URL.Path == "/close" || r.URL.Path == "/ping" {
+		if r.URL.Path == "/close" || r.URL.Path == "/ping" || r.URL.Path == "/restart" {
 			mu.Lock()
 			session := sessions[r.URL.Query().Get("id")]
 			mu.Unlock()
@@ -94,6 +95,20 @@ func TestDesktopBrowserFixture(t *testing.T) {
 			} else if r.URL.Path == "/close" {
 				session.end()
 				w.Write([]byte("{}"))
+			} else if r.URL.Path == "/restart" {
+				var offer struct{ SDP string }
+				if json.NewDecoder(http.MaxBytesReader(w, r.Body, 80<<10)).Decode(&offer) != nil {
+					http.Error(w, "invalid restart", 400)
+					return
+				}
+				ctx, cancel := context.WithTimeout(r.Context(), 3500*time.Millisecond)
+				defer cancel()
+				answer, err := session.peer.Restart(ctx, offer.SDP)
+				if err != nil {
+					http.Error(w, err.Error(), 400)
+					return
+				}
+				json.NewEncoder(w).Encode(map[string]string{"sdp": answer})
 			} else {
 				var args struct{ Observe, Keyframe bool }
 				if json.NewDecoder(http.MaxBytesReader(w, r.Body, 256)).Decode(&args) != nil {
@@ -130,7 +145,7 @@ func TestDesktopBrowserFixture(t *testing.T) {
 		rand.Read(nonce[:])
 		id := hex.EncodeToString(nonce[:])
 		mu.Lock()
-		session := &desktopFixtureSession{end: end, mode: r.URL.Query().Get("mode")}
+		session := &desktopFixtureSession{end: end, peer: peer, mode: r.URL.Query().Get("mode")}
 		sessions[id] = session
 		mu.Unlock()
 		go func() {

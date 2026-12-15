@@ -1,10 +1,18 @@
 /** Shared network preference action for Settings and attachment connection UI. */
 import { liveSession } from "../computers/catalog-store";
-import { networkMode, p2pEnabled, sessionTransport, setNetworkMode, setTransportSwitching } from "../connection/connection-store";
+import {
+  networkMode,
+  noteP2PFailure,
+  p2pEnabled,
+  sessionTransport,
+  setNetworkMode,
+  setTransportSwitching,
+} from "../connection/connection-store";
 import { clearNotice, showError, showStatus } from "../../app/notices-store";
 import { t } from "../../lib/i18n";
 import type { NetworkMode } from "../../lib/network-mode";
-import { directFailureDiagnostic, type LiveSession } from "../../lib/protocol/client";
+import { reasonForDiagnostic } from "../../lib/p2p-diagnostics";
+import { DirectError, directFailureDiagnostic, type LiveSession } from "../../lib/protocol/client";
 
 // The connection coordinator owns the inactive session pool. Its narrow port
 // keeps this action independent of screens, terminal rendering and lifecycle.
@@ -17,26 +25,8 @@ let networkModeSeq = 0;
 
 function p2pFailureMessage(error: unknown): string {
   const diagnostic = directFailureDiagnostic(error);
-  let detail = "";
-  switch (diagnostic) {
-    case "ice_timeout":
-    case "ice_failed":
-    case "offer":
-      detail = t("settings.networkP2PFailedICE");
-      break;
-    case "channel_timeout":
-    case "channel_failed":
-      detail = t("settings.networkP2PFailedChannel");
-      break;
-    case "signal":
-    case "answer":
-      detail = t("settings.networkP2PFailedSignal");
-      break;
-    case "handshake":
-    case "commit":
-    case "probe":
-      detail = t("settings.networkP2PFailedVerify");
-  }
+  const candidates = error instanceof DirectError ? error.candidates ?? null : null;
+  const detail = reasonForDiagnostic(diagnostic, candidates, false);
   return detail ? `${t("settings.networkP2PFailed")} ${detail}` : t("settings.networkP2PFailed");
 }
 
@@ -67,6 +57,12 @@ export async function selectNetworkMode(mode: NetworkMode): Promise<void> {
     else clearNotice();
   } catch (error) {
     if (seq !== networkModeSeq || liveSession() !== session) return;
+    if (mode !== "relay") {
+      noteP2PFailure(
+        directFailureDiagnostic(error),
+        error instanceof DirectError ? error.candidates ?? null : undefined,
+      );
+    }
     showError(mode === "relay" ? t("settings.networkRelayFailed") : p2pFailureMessage(error));
   } finally {
     if (seq === networkModeSeq && liveSession() === session) setTransportSwitching(false);

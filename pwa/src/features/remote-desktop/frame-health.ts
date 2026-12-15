@@ -7,19 +7,29 @@ export class DesktopFrameHealth {
   private lastFrame?: number;
   private stamp?: number;
   private lastProof = -Infinity;
+  private validAfter = -Infinity;
+  private freshFrame = false;
   private proofMatches = false;
   private supported = false;
   private lastRecovery = -Infinity;
   constructor(private opened: number) {}
 
+  requireFreshEvidence(now: number) {
+    this.validAfter = now;
+    this.freshFrame = false;
+    this.proofMatches = false;
+  }
+
   presented(now: number, stamp?: number) {
     this.lastFrame = now;
+    this.freshFrame = now >= this.validAfter;
+    if (this.stamp !== stamp) this.proofMatches = false;
     this.stamp = stamp;
   }
 
   // Legacy receivers can verify playback progress without RTP metadata.
   playbackProgress(now: number) {
-    if (!this.observe) this.lastFrame = now;
+    if (!this.observe) this.presented(now, this.stamp);
   }
 
   get observe() { return this.supported && this.stamp !== undefined; }
@@ -31,8 +41,9 @@ export class DesktopFrameHealth {
   }
 
   allowsInput(now: number) {
-    return this.lastFrame !== undefined && (now - this.lastFrame <= inputWindow ||
-      (this.proofMatches && now - this.lastProof <= inputWindow));
+    if (this.lastFrame === undefined) return false;
+    const evidence = Math.max(this.freshFrame ? this.lastFrame : -Infinity, this.proofMatches ? this.lastProof : -Infinity);
+    return evidence >= this.validAfter && now - evidence <= inputWindow;
   }
 
   expired(now: number) {

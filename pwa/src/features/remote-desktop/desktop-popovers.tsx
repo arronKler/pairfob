@@ -2,10 +2,11 @@ import { X } from "lucide-react";
 import { t } from "../../lib/i18n";
 import type { DesktopEvent, DesktopQuality } from "../../lib/protocol/remote-desktop";
 import { Button } from "../../shared/ui/primitives";
+import { DesktopClipboardPopover } from "./desktop-clipboard-popover";
 import type { DesktopMetricSample } from "./desktop-metrics";
 import type { DesktopMode } from "./desktop-prefs";
 
-export type DesktopPopoverKind = "stats" | "quality" | "shortcuts";
+export type DesktopPopoverKind = "stats" | "quality" | "shortcuts" | "clipboard";
 
 type PopoversProps = {
   open: DesktopPopoverKind | null;
@@ -21,6 +22,8 @@ type PopoversProps = {
   onSwitchMode: (m: DesktopMode) => void;
   onToggleAudio: () => void;
   onSendKey: (event: Extract<DesktopEvent, { kind: "key" }>) => void;
+  onReadClipboard: () => Promise<string>;
+  onWriteClipboard: (text: string) => Promise<void>;
 };
 
 const QUALITY_OPTIONS: ReadonlyArray<{ id: DesktopQuality; labelKey: "desktop.balanced" | "desktop.detail" | "desktop.motion"; descKey: "desktop.balancedDesc" | "desktop.detailDesc" | "desktop.motionDesc" }> = [
@@ -56,8 +59,21 @@ export function DesktopPopovers({
   onSwitchMode,
   onToggleAudio,
   onSendKey,
+  onReadClipboard,
+  onWriteClipboard,
 }: PopoversProps) {
   if (!open) return null;
+
+  if (open === "clipboard") {
+    return (
+      <DesktopClipboardPopover
+        controlActive={canControl && mode === "control"}
+        onClose={onClose}
+        onReadClipboard={onReadClipboard}
+        onWriteClipboard={onWriteClipboard}
+      />
+    );
+  }
 
   if (open === "stats") {
     const res = sample?.width && sample?.height ? `${sample.width}×${sample.height}` : "—";
