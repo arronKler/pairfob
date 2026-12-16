@@ -37,12 +37,27 @@ export function visualViewportFrame(
   return { top, height, kb };
 }
 
+export function isStandaloneDisplay(
+  win: Partial<Pick<Window, "matchMedia" | "navigator">> = window,
+): boolean {
+  const nav = win.navigator as (Navigator & { standalone?: boolean }) | undefined;
+  if (nav?.standalone === true) return true;
+  try {
+    return Boolean(win.matchMedia?.("(display-mode: standalone)").matches);
+  } catch {
+    return false;
+  }
+}
+
 let viewportFrame: ViewportFrame | undefined;
 let viewportWidth = 0;
 
 export function applyVisualViewport(): ViewportFrame {
   const zoomed = isPageZoomed(document);
+  const standalone = isStandaloneDisplay(window);
   document.documentElement.classList.toggle("page-zoomed", zoomed);
+  if (standalone) document.documentElement.dataset.standalone = "1";
+  else delete document.documentElement.dataset.standalone;
   if (!zoomed && document.body.classList.contains("lock")) window.scrollTo(0, 0);
   const frame = visualViewportFrame(
     window.innerHeight, window.visualViewport, viewportWidth === window.innerWidth ? viewportFrame : undefined,
@@ -50,8 +65,22 @@ export function applyVisualViewport(): ViewportFrame {
   viewportFrame = frame;
   viewportWidth = window.innerWidth;
   const root = document.documentElement.style;
+  const editableFocused = isEditableTarget(document.activeElement);
+  const keyboardOverlay = frame.kb >= KEYBOARD_MIN_PX || frame.top > 0;
+  if (standalone && !keyboardOverlay && !editableFocused) {
+    // In standalone mode there is no browser toolbar; WebKit can report a
+    // visualViewport shorter than the screen on launch or after keyboard close.
+    // Let CSS 100vh size the shell to the physical screen edge.
+    root.setProperty("--vv-top", "0px");
+    root.removeProperty("--vv-height");
+    root.setProperty("--kb", "0px");
+    return frame;
+  }
+  const height = standalone && !keyboardOverlay
+    ? Math.max(frame.height, Math.round(window.innerHeight))
+    : frame.height;
   root.setProperty("--vv-top", `${frame.top}px`);
-  root.setProperty("--vv-height", `${frame.height}px`);
+  root.setProperty("--vv-height", `${height}px`);
   root.setProperty("--kb", `${frame.kb}px`);
   return frame;
 }
@@ -90,7 +119,10 @@ function trackKeyboard(frame: ViewportFrame, onSettle?: (open: boolean) => void)
 }
 
 function isEditableTarget(target: EventTarget | null): boolean {
-  return target instanceof HTMLElement && Boolean(target.closest("input, textarea, select, [contenteditable='true']"));
+  if (!target || typeof target !== "object") return false;
+  const closest = (target as { closest?: (selector: string) => unknown }).closest;
+  return typeof closest === "function"
+    && Boolean(closest.call(target, "input, textarea, select, [contenteditable='true']"));
 }
 
 let syncTimers: number[] = [];
@@ -118,7 +150,7 @@ export function scheduleVisualViewport(onResize?: () => void): void {
   run();
   rafIds.push(requestAnimationFrame(run));
   clearSyncTimers();
-  for (const delay of [80, 180, 360]) {
+  for (const delay of [80, 180, 360, 600]) {
     syncTimers.push(window.setTimeout(run, delay));
   }
 }
@@ -151,9 +183,19 @@ export function bindVisualViewport(onResize: () => void, onKeyboard?: (open: boo
     if (generation !== viewportGeneration) return;
     if (isEditableTarget(event.target)) scheduleVisualViewport(onResize);
   };
+  const resync = (): void => {
+    if (generation !== viewportGeneration) return;
+    scheduleVisualViewport(onResize);
+  };
+  const visibilityChanged = (): void => {
+    if (document.visibilityState === "visible") resync();
+  };
   window.visualViewport?.addEventListener("resize", resized);
   window.visualViewport?.addEventListener("scroll", applyVisualViewport);
   window.addEventListener("resize", resized);
+  window.addEventListener("pageshow", resync);
+  window.addEventListener("orientationchange", resync);
+  document.addEventListener("visibilitychange", visibilityChanged);
   document.addEventListener("focusin", focused);
   document.addEventListener("focusout", focused);
   applyVisualViewport();
@@ -164,6 +206,9 @@ export function bindVisualViewport(onResize: () => void, onKeyboard?: (open: boo
     window.visualViewport?.removeEventListener("resize", resized);
     window.visualViewport?.removeEventListener("scroll", applyVisualViewport);
     window.removeEventListener("resize", resized);
+    window.removeEventListener("pageshow", resync);
+    window.removeEventListener("orientationchange", resync);
+    document.removeEventListener("visibilitychange", visibilityChanged);
     document.removeEventListener("focusin", focused);
     document.removeEventListener("focusout", focused);
     clearRaf();
@@ -174,6 +219,7 @@ export function bindVisualViewport(onResize: () => void, onKeyboard?: (open: boo
     keyboardOpen = false;
     viewportFrame = undefined;
     viewportWidth = 0;
+    if (typeof document !== "undefined") delete document.documentElement.dataset.standalone;
     if (releaseViewport === release) releaseViewport = null;
   };
   releaseViewport = release;

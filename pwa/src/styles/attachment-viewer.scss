@@ -15,6 +15,12 @@ dialog.attach-viewer {
   color: var(--ink);
 }
 
+@media (display-mode: standalone) {
+  dialog.attach-viewer { height: 100vh; }
+}
+
+html[data-standalone="1"] dialog.attach-viewer { height: 100vh; }
+
 dialog.attach-viewer::backdrop { background: #000; }
 
 /*
@@ -60,7 +66,7 @@ dialog.attach-viewer > form {
   display: flex;
   flex-direction: column;
   height: 100%;
-  padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
+  padding: var(--safe-top) 0 env(safe-area-inset-bottom);
 }
 
 .attach-viewer-bar {

@@ -17,6 +17,9 @@
   restarted by the intermediate insets iOS reports mid-slide.
 */
 html[data-kb="open"] .dock { animation: dock-settle var(--dur-3) var(--ease-spring); }
+/* The software keyboard covers the home indicator, so keeping the bottom
+   safe-area inset leaves ~34px of dead space directly above the keys on iOS. */
+html[data-kb="open"] .dock:not(.is-dense) { padding-bottom: 6px; }
 
 @keyframes dock-settle {
   from { transform: translateY(6px); }

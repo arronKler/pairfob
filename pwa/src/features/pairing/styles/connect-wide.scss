@@ -13,7 +13,7 @@
   @media (min-width: 900px) {
     .page.connect-page.is-wide {
       max-width: none;
-      padding: calc(env(safe-area-inset-top, 0px) + 14px) 28px calc(24px + env(safe-area-inset-bottom, 0px));
+      padding: calc(var(--safe-top) + 14px) 28px calc(24px + env(safe-area-inset-bottom, 0px));
     }
 
     /* "Add a computer" leads back from above the columns it belongs to. */

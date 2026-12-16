@@ -8,6 +8,8 @@
   padding: 8px 12px calc(10px + env(safe-area-inset-bottom, 0px));
 }
 
+html[data-kb="open"] .agent-dock { padding-bottom: 10px; }
+
 .agent-dock .dock-form.agent-compose {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
@@ -157,6 +159,8 @@
   .agent-dock {
     padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px));
   }
+
+  html[data-kb="open"] .agent-dock { padding-bottom: 6px; }
 
   .agent-dock .dock-form.agent-compose {
     display: flex;

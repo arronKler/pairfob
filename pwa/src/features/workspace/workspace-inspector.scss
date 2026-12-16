@@ -27,8 +27,8 @@
   align-items: center;
   gap: 8px;
   /* Level with the session header beside it, rule on rule, under the same status bar. */
-  min-height: calc(53px + env(safe-area-inset-top, 0px));
-  padding: calc(env(safe-area-inset-top, 0px) + 4px) var(--inspector-gutter) 4px 10px;
+  min-height: calc(53px + var(--safe-top));
+  padding: calc(var(--safe-top) + 4px) var(--inspector-gutter) 4px 10px;
   border-bottom: 1px solid var(--line);
   flex: none;
 }

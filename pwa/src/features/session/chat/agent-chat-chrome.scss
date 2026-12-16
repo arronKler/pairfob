@@ -47,7 +47,7 @@ html[data-kb="open"] .agent-chrome.chrome {
 .agent-peek {
   position: absolute;
   z-index: 3;
-  top: env(safe-area-inset-top, 0px);
+  top: var(--safe-top);
   right: 0;
   left: 0;
   height: 14px;
@@ -87,7 +87,7 @@ html[data-kb="open"] .agent-chrome.chrome {
 /* Collapsed, the header no longer carries the status-bar padding; the
    transcript keeps that inset so its first line still clears the notch. */
 .agent-chat-root:has(.agent-chrome[data-collapsed="1"]) .agent-stream {
-  padding-top: calc(26px + env(safe-area-inset-top, 0px));
+  padding-top: calc(26px + var(--safe-top));
 }
 
 @media (prefers-reduced-motion: reduce) {

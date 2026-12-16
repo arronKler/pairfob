@@ -15,8 +15,8 @@
 }
 
 .rd-topbar {
-  min-height: calc(44px + env(safe-area-inset-top, 0px));
-  padding: env(safe-area-inset-top, 0px) 8px 0;
+  min-height: calc(44px + var(--safe-top));
+  padding: var(--safe-top) 8px 0;
   flex-shrink: 0;
   display: flex;
   align-items: center;
@@ -29,8 +29,8 @@
   color: var(--ink);
 
   &.is-compact {
-    min-height: calc(48px + env(safe-area-inset-top, 0px));
-    padding: env(safe-area-inset-top, 0px) 6px 0;
+    min-height: calc(48px + var(--safe-top));
+    padding: var(--safe-top) 6px 0;
     gap: 2px;
   }
 
@@ -514,7 +514,7 @@
 
 @media (any-pointer: coarse) {
   .rd-topbar {
-    min-height: calc(48px + env(safe-area-inset-top, 0px));
+    min-height: calc(48px + var(--safe-top));
     height: auto;
     padding-bottom: 2px;
   }

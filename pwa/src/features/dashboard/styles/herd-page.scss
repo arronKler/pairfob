@@ -14,7 +14,7 @@
   top: 0;
   z-index: 4;
   margin: 0 -18px;
-  padding: calc(env(safe-area-inset-top, 0px) + 6px) 18px 0;
+  padding: calc(var(--safe-top) + 6px) 18px 0;
   background: var(--bg);
   box-shadow: 0 1px 0 transparent, 0 10px 18px -18px transparent;
   transition: box-shadow var(--dur-3) var(--ease);

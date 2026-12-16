@@ -17,4 +17,16 @@
     min-height: -webkit-fill-available;
     background: var(--bg);
   }
+
+  @media (display-mode: standalone) {
+    #app {
+      min-height: 100%;
+      min-height: 100vh;
+    }
+  }
+
+  html[data-standalone="1"] #app {
+    min-height: 100%;
+    min-height: 100vh;
+  }
 }

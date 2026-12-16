@@ -17,6 +17,12 @@
   padding-inline: 16px;
 }
 
+@media (display-mode: standalone) {
+  .page.connect-page { min-height: 100vh; }
+}
+
+html[data-standalone="1"] .page.connect-page { min-height: 100vh; }
+
 .connect-top { gap: var(--space-2); }
 .connect-top .wordmark { font-size: 1.1rem; }
 
@@ -353,7 +359,7 @@
 @media (min-width: 900px) {
   .page.computer-pick {
     max-width: 36rem;
-    padding-top: max(12vh, calc(env(safe-area-inset-top, 0px) + 56px));
+    padding-top: max(12vh, calc(var(--safe-top) + 56px));
   }
 
   .computer-pick .prelude-title { margin-top: 26px; font-size: 1.85rem; }

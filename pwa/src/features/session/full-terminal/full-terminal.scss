@@ -268,6 +268,8 @@ html.page-zoomed .full-terminal-host .full-terminal-pan {
   border-top: 1px solid var(--line);
 }
 
+html[data-kb="open"] .full-terminal-pad { padding-bottom: 6px; }
+
 /*
   Four 44px controls plus gaps are taller than the five-row host retained in
   short landscape. Add a real grid row for the horizontal rail: it must not

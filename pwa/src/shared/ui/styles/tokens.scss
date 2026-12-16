@@ -103,6 +103,8 @@
   --text-title: 1.05rem;
   --text-display: 1.45rem;
 
+  --safe-top-extra: 0px;
+  --safe-top: calc(env(safe-area-inset-top, 0px) + var(--safe-top-extra));
   --vv-top: 0px;
   --vv-height: 100%;
   --kb: 0px;
@@ -345,3 +347,27 @@
 
 /* An explicit choice always wins, on either side of the system setting. */
 :root[data-theme="light"] { @include light-theme; }
+
+/* Standalone PWAs have no browser chrome; 100vh matches the physical screen and
+   avoids WebKit's clipped 100dvh / -webkit-fill-available bottom chin. */
+@media (display-mode: standalone) {
+  :root { --vv-height: 100vh; }
+}
+
+:root[data-standalone="1"] { --vv-height: 100vh; }
+
+/* Installed iOS PWAs paint a frosted status-bar veil that feathers past
+   env(safe-area-inset-top). Give top chrome breathing room in tall viewports
+   without stealing rows in short landscape (<=500px). */
+@supports (-webkit-touch-callout: none) {
+  @media (display-mode: standalone) {
+    :root { --safe-top-extra: 10px; }
+  }
+
+  :root[data-standalone="1"] { --safe-top-extra: 10px; }
+
+  @media (max-height: 500px) {
+    :root,
+    :root[data-standalone="1"] { --safe-top-extra: 0px; }
+  }
+}

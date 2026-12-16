@@ -17,6 +17,9 @@
   padding-bottom: calc(4px + env(safe-area-inset-bottom, 0px));
 }
 
+html[data-kb="open"] .dock.is-dense,
+html[data-kb="open"] .full-terminal-pad.is-dense { padding-bottom: 4px; }
+
 .is-dense .dock-keys-btn,
 .is-dense .send-btn,
 .is-dense .full-terminal-compose-send { min-height: 44px; }

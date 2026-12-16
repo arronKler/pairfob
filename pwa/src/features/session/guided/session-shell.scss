@@ -86,7 +86,7 @@
   align-items: center;
   gap: 8px;
   min-height: 52px;
-  padding: calc(env(safe-area-inset-top, 0px) + 4px) 6px 4px;
+  padding: calc(var(--safe-top) + 4px) 6px 4px;
   border-bottom: 1px solid var(--line);
   background: var(--chrome-scrim);
   backdrop-filter: blur(12px);
@@ -205,7 +205,7 @@
 */
 html[data-kb="open"] .chrome {
   min-height: 44px;
-  padding-top: env(safe-area-inset-top, 0px);
+  padding-top: var(--safe-top);
   padding-bottom: 0;
 }
 

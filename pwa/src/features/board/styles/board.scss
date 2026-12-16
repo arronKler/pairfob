@@ -81,7 +81,7 @@
 }
 @mixin float-in-header {
   position: absolute;
-  top: calc(env(safe-area-inset-top, 0px) + 6px);
+  top: calc(var(--safe-top) + 6px);
   right: 56px;
   bottom: auto;
   left: auto;

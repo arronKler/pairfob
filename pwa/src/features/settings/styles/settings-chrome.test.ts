@@ -26,9 +26,9 @@ describe("the settings family's back bar", () => {
     // The phone page scrolls the window under 14px plus the safe area.
     const phone = declared(".settings-page .topbar");
     expect(phone).toMatch(/top:\s*0/);
-    expect(phone).toMatch(/margin:\s*calc\(-14px - env\(safe-area-inset-top, 0px\)\) -18px 0/);
-    expect(phone).toMatch(/padding:\s*calc\(14px \+ env\(safe-area-inset-top, 0px\)\) 18px 0/);
-    expect(declared(".page")).toMatch(/padding:\s*calc\(env\(safe-area-inset-top, 0px\) \+ 14px\) 18px/);
+    expect(phone).toMatch(/margin:\s*calc\(-14px - var\(--safe-top\)\) -18px 0/);
+    expect(phone).toMatch(/padding:\s*calc\(14px \+ var\(--safe-top\)\) 18px 0/);
+    expect(declared(".page")).toMatch(/padding:\s*calc\(var\(--safe-top\) \+ 14px\) 18px/);
     // The desk column scrolls inside 22px of padding, which a sticky offset is measured within.
     const desk = declared(".main-settings .topbar");
     expect(desk).toMatch(/top:\s*-22px/);

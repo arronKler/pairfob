@@ -165,7 +165,7 @@
 
 /* A card the settings module opened the page on stops under the page's bar,
    which stays put, and not behind it. */
-.quota-cards > .quota-card { scroll-margin-top: calc(72px + env(safe-area-inset-top, 0px)); }
+.quota-cards > .quota-card { scroll-margin-top: calc(72px + var(--safe-top)); }
 
 .quota-head .set-item-label { font-weight: 650; }
 .quota-panel .set-item-sub.is-warn { color: var(--warn); }

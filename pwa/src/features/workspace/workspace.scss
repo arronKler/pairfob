@@ -33,8 +33,8 @@ body.sheet-open #app.workspace { min-height: var(--vv-height, 100dvh); }
   display: flex;
   align-items: center;
   gap: 2px;
-  min-height: calc(54px + env(safe-area-inset-top, 0px));
-  padding: env(safe-area-inset-top, 0px) 6px 0;
+  min-height: calc(54px + var(--safe-top));
+  padding: var(--safe-top) 6px 0;
   border-bottom: 1px solid var(--line);
   background: var(--veil-chrome-2);
   flex: none;

@@ -30,7 +30,7 @@
   align-items: center;
   gap: 2px;
   min-height: 53px;
-  padding: calc(env(safe-area-inset-top, 0px) + 4px) 8px 5px 14px;
+  padding: calc(var(--safe-top) + 4px) 8px 5px 14px;
 }
 
 .rail-head .host-title { gap: 9px; }

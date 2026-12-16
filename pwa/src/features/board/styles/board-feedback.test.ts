@@ -34,7 +34,7 @@ describe("board feedback stays off the stage", () => {
   });
 
   test("where the board is as tall as its window it goes to the header row instead", () => {
-    const header = /position:\s*absolute;\s*top:\s*calc\(env\(safe-area-inset-top, 0px\) \+ 6px\);[^}]*bottom:\s*auto;[^}]*height:\s*auto/;
+    const header = /position:\s*absolute;\s*top:\s*calc\(var\(--safe-top\) \+ 6px\);[^}]*bottom:\s*auto;[^}]*height:\s*auto/;
     expect(rule(board, ".desk .board-float")).toMatch(header);
     const short = board.slice(board.indexOf("@media (max-height: 500px)"));
     expect(rule(short, ".board-float")).toMatch(header);
