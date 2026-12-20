@@ -76,7 +76,7 @@ test("trackpad feedback follows only accepted touch coordinates across letterbox
   } finally { input.detach(); }
 });
 
-test("hardware keyboard sends keydown/keyup with repeat filtering, preserves soft text, and releases on blur/hidden", () => {
+test("hardware keyboard forwards key repeat for non-modifiers, maps numpad/ISO/JIS/F13-F20, preserves soft text, and releases on blur/hidden", () => {
   const video = Object.assign(new EventTarget(), {
     videoWidth: 1920, videoHeight: 1080, clientWidth: 960, clientHeight: 540,
     getBoundingClientRect: () => ({ left: 0, top: 0, width: 960, height: 540 }),
@@ -91,18 +91,21 @@ test("hardware keyboard sends keydown/keyup with repeat filtering, preserves sof
     return ev;
   };
   try {
-    // Physical key press + auto-repeat suppression + release
+    // Physical key press + auto-repeat forwarded + release
     key("keydown", { key: "w", code: "KeyW", repeat: false });
     key("keydown", { key: "w", code: "KeyW", repeat: true });
     key("keydown", { key: "w", code: "KeyW", repeat: true });
     key("keyup", { key: "w", code: "KeyW" });
     expect(events.splice(0)).toEqual([
       { kind: "keydown", code: "KeyW", modifiers: 0, text: "w" },
+      { kind: "keydown", code: "KeyW", modifiers: 0, text: "w" },
+      { kind: "keydown", code: "KeyW", modifiers: 0, text: "w" },
       { kind: "keyup", code: "KeyW", modifiers: 0 },
     ]);
 
-    // Modifier key hold + Command keyup flushes swallowed non-modifier keys
-    key("keydown", { key: "Meta", code: "MetaLeft", metaKey: true });
+    // Modifier keys suppress repeat, and Command keyup flushes swallowed non-modifier keys
+    key("keydown", { key: "Meta", code: "MetaLeft", metaKey: true, repeat: false });
+    key("keydown", { key: "Meta", code: "MetaLeft", metaKey: true, repeat: true });
     key("keydown", { key: "a", code: "KeyA", metaKey: true });
     key("keyup", { key: "Meta", code: "MetaLeft", metaKey: false });
     expect(events.splice(0)).toEqual([
@@ -110,6 +113,21 @@ test("hardware keyboard sends keydown/keyup with repeat filtering, preserves sof
       { kind: "keydown", code: "KeyA", modifiers: 8 },
       { kind: "keyup", code: "MetaLeft", modifiers: 0 },
       { kind: "keyup", code: "KeyA", modifiers: 0 },
+    ]);
+
+    // Numpad, ISO IntlBackslash, JIS IntlRo/IntlYen, F13-F20 use keydown/keyup
+    for (const code of ["Numpad0", "NumpadEnter", "IntlBackslash", "IntlRo", "IntlYen", "F13", "F20"]) {
+      key("keydown", { key: code, code });
+      key("keyup", { key: code, code });
+    }
+    expect(events.splice(0).map(e => `${e.kind}:${"code" in e ? e.code : ""}`)).toEqual([
+      "keydown:Numpad0", "keyup:Numpad0",
+      "keydown:NumpadEnter", "keyup:NumpadEnter",
+      "keydown:IntlBackslash", "keyup:IntlBackslash",
+      "keydown:IntlRo", "keyup:IntlRo",
+      "keydown:IntlYen", "keyup:IntlYen",
+      "keydown:F13", "keyup:F13",
+      "keydown:F20", "keyup:F20",
     ]);
 
     // Soft-keyboard / unmapped key keeps text intact; composing keys are ignored

@@ -4,6 +4,8 @@ import (
 	"context"
 
 	"github.com/pion/webrtc/v4"
+
+	"pairfob/internal/directice"
 )
 
 // Restart renegotiates ICE on the existing PeerConnection so the capture
@@ -12,11 +14,13 @@ func (p *mediaPeer) Restart(ctx context.Context, offerSDP string) (string, error
 	if p == nil || p.pc == nil || p.pc.ConnectionState() == webrtc.PeerConnectionStateClosed {
 		return "", ErrUnavailable
 	}
-	if err := validateOffer(Request{SDP: offerSDP, Audio: p.audio != nil}); err != nil {
+	sanitized, err := sanitizeOffer(Request{SDP: offerSDP, Audio: p.audio != nil})
+	if err != nil {
 		return "", err
 	}
-	if err := p.pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeOffer, SDP: offerSDP}); err != nil {
+	gatherer := directice.PrepareAnswer(p.pc)
+	if err := p.pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeOffer, SDP: sanitized}); err != nil {
 		return "", err
 	}
-	return p.answer(ctx)
+	return p.answerWith(ctx, gatherer)
 }

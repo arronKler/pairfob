@@ -13,9 +13,12 @@ int pfClipboardWrite(const char *name, const char *text, size_t len, size_t maxB
 import "C"
 import (
 	"errors"
+	"sync"
 	"unicode/utf8"
 	"unsafe"
 )
+
+var clipboardMu sync.Mutex
 
 func readClipboardFrom(name string) (string, error) {
 	var cName *C.char
@@ -25,7 +28,9 @@ func readClipboardFrom(name string) (string, error) {
 	}
 	var outText *C.char
 	var outLen C.size_t
+	clipboardMu.Lock()
 	rc := C.pfClipboardRead(cName, &outText, &outLen, C.size_t(MaxClipboardBytes))
+	clipboardMu.Unlock()
 	if outText != nil {
 		defer C.free(unsafe.Pointer(outText))
 	}
@@ -43,6 +48,8 @@ func readClipboardFrom(name string) (string, error) {
 		return "", ErrClipboardTooLarge
 	case -3:
 		return "", errors.New("clipboard contains invalid UTF-8")
+	case -4:
+		return "", ErrLocked
 	default:
 		return "", errors.New("failed to read macOS clipboard")
 	}
@@ -66,7 +73,9 @@ func writeClipboardTo(name, text string) error {
 		defer C.free(buf)
 		ptr = (*C.char)(buf)
 	}
+	clipboardMu.Lock()
 	rc := C.pfClipboardWrite(cName, ptr, C.size_t(len(text)), C.size_t(MaxClipboardBytes))
+	clipboardMu.Unlock()
 	switch rc {
 	case 0:
 		return nil
@@ -74,17 +83,19 @@ func writeClipboardTo(name, text string) error {
 		return ErrClipboardTooLarge
 	case -3:
 		return errors.New("clipboard text is not valid UTF-8")
+	case -4:
+		return ErrLocked
 	default:
 		return errors.New("failed to write macOS clipboard")
 	}
 }
 
-// ReadClipboard reads UTF-8 plain text from the macOS general pasteboard, capped at 256 KiB.
+// ReadClipboard reads UTF-8 plain text from the macOS general pasteboard, capped at 192 KiB.
 func ReadClipboard() (string, error) {
 	return readClipboardFrom("")
 }
 
-// WriteClipboard writes UTF-8 plain text to the macOS general pasteboard, capped at 256 KiB.
+// WriteClipboard writes UTF-8 plain text to the macOS general pasteboard, capped at 192 KiB.
 func WriteClipboard(text string) error {
 	return writeClipboardTo("", text)
 }

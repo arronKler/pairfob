@@ -23,6 +23,7 @@ type mediaLink struct {
 	mu         sync.Mutex
 	connected  bool
 	overloaded bool
+	restarting bool
 	epoch      uint64
 	grace      *time.Timer
 	ctx        context.Context
@@ -36,6 +37,39 @@ func (l *mediaLink) stopGrace() {
 	if l.grace != nil {
 		l.grace.Stop()
 		l.grace = nil
+	}
+}
+
+func (l *mediaLink) armGraceLocked() {
+	if l.restarting || l.grace != nil {
+		return
+	}
+	epoch := l.epoch
+	l.grace = time.AfterFunc(mediaDisconnectGrace, func() {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		if l.ctx.Err() == nil && !l.restarting && !l.connected && epoch == l.epoch && l.current() != webrtc.PeerConnectionStateConnected {
+			l.cancel()
+		}
+	})
+}
+
+func (l *mediaLink) beginRestart() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.restarting = true
+	l.stopGrace()
+}
+
+func (l *mediaLink) endRestart() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.restarting = false
+	if l.ctx.Err() != nil {
+		return
+	}
+	if !l.connected && l.current() == webrtc.PeerConnectionStateDisconnected {
+		l.armGraceLocked()
 	}
 }
 
@@ -83,16 +117,7 @@ func (l *mediaLink) changed(notice webrtc.PeerConnectionState) {
 		}
 	case webrtc.PeerConnectionStateDisconnected:
 		l.pause()
-		if l.grace == nil {
-			epoch := l.epoch
-			l.grace = time.AfterFunc(mediaDisconnectGrace, func() {
-				l.mu.Lock()
-				defer l.mu.Unlock()
-				if l.ctx.Err() == nil && !l.connected && epoch == l.epoch && l.current() != webrtc.PeerConnectionStateConnected {
-					l.cancel()
-				}
-			})
-		}
+		l.armGraceLocked()
 	case webrtc.PeerConnectionStateFailed, webrtc.PeerConnectionStateClosed:
 		l.pause()
 		l.stopGrace()

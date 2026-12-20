@@ -31,6 +31,7 @@ type DesktopTopBarProps = {
   canFullscreen: boolean;
   compact: boolean;
   touchUi: boolean;
+  imeOpen?: boolean;
   railCollapsed?: boolean;
   attentionCount?: number;
   activePopover: DesktopPopoverKind | null;
@@ -39,6 +40,7 @@ type DesktopTopBarProps = {
   onOpenAttention?: () => void;
   onSwitchMode: (next: DesktopMode) => void;
   onTogglePopover: (kind: DesktopPopoverKind) => void;
+  onToggleIme?: () => void;
   onToggleMute: () => void;
   onToggleFullscreen: () => void;
   onDisconnect: () => void;
@@ -58,6 +60,7 @@ export function DesktopTopBar({
   canFullscreen,
   compact,
   touchUi,
+  imeOpen = false,
   railCollapsed,
   attentionCount = 0,
   activePopover,
@@ -66,6 +69,7 @@ export function DesktopTopBar({
   onOpenAttention,
   onSwitchMode,
   onTogglePopover,
+  onToggleIme,
   onToggleMute,
   onToggleFullscreen,
   onDisconnect,
@@ -159,6 +163,19 @@ export function DesktopTopBar({
             </Button>
           )}
 
+          {!touchUi && mode === "control" && canControl && onToggleIme && (
+            <Button
+              className={`rd-tb-btn${compact ? " is-icon" : ""}${imeOpen ? " is-active" : ""}`}
+              onClick={onToggleIme}
+              aria-pressed={imeOpen}
+              aria-label={t("desktop.imeDrawer")}
+              title={t("desktop.imeDrawer")}
+            >
+              <Keyboard size={compact ? 17 : 15} aria-hidden="true" />
+              {!compact && <span>{t("desktop.imeDrawer")}</span>}
+            </Button>
+          )}
+
           {!compact && !touchUi && mode === "control" && canControl && (
             <Button
               className={`rd-tb-btn${activePopover === "shortcuts" ? " is-active" : ""}`}
@@ -182,16 +199,18 @@ export function DesktopTopBar({
             </Button>
           )}
 
-          <Button
-            className={`rd-tb-btn${compact ? " is-icon" : ""}${activePopover === "clipboard" ? " is-active" : ""}`}
-            onClick={() => onTogglePopover("clipboard")}
-            aria-expanded={activePopover === "clipboard"}
-            aria-label={t("desktop.clipboard")}
-            title={t("desktop.clipboard")}
-          >
-            <Clipboard size={compact ? 17 : 15} aria-hidden="true" />
-            {!compact && !touchUi && <span>{t("desktop.clipboard")}</span>}
-          </Button>
+          {canControl && mode === "control" && (
+            <Button
+              className={`rd-tb-btn${compact ? " is-icon" : ""}${activePopover === "clipboard" ? " is-active" : ""}`}
+              onClick={() => onTogglePopover("clipboard")}
+              aria-expanded={activePopover === "clipboard"}
+              aria-label={t("desktop.clipboard")}
+              title={t("desktop.clipboard")}
+            >
+              <Clipboard size={compact ? 17 : 15} aria-hidden="true" />
+              {!compact && !touchUi && <span>{t("desktop.clipboard")}</span>}
+            </Button>
+          )}
 
           <Button
             className={`rd-tb-btn${compact ? " is-icon" : ""}${activePopover === "quality" ? " is-active" : ""}`}

@@ -12,13 +12,18 @@ const HARDWARE_KEY_CODES = new Set([
   "KeyK", "KeyL", "KeyM", "KeyN", "KeyO", "KeyP", "KeyQ", "KeyR", "KeyS", "KeyT",
   "KeyU", "KeyV", "KeyW", "KeyX", "KeyY", "KeyZ",
   "Digit0", "Digit1", "Digit2", "Digit3", "Digit4", "Digit5", "Digit6", "Digit7", "Digit8", "Digit9",
-  "Equal", "Minus", "BracketRight", "BracketLeft", "Quote", "Semicolon", "Backslash",
+  "Equal", "Minus", "BracketRight", "BracketLeft", "Quote", "Semicolon", "Backslash", "IntlBackslash",
+  "IntlRo", "IntlYen",
   "Comma", "Slash", "Period", "Enter", "Tab", "Space", "Backquote", "Backspace", "Escape",
   "MetaRight", "MetaLeft", "ShiftLeft", "CapsLock", "AltLeft", "ControlLeft",
   "ShiftRight", "AltRight", "ControlRight",
+  "Numpad0", "Numpad1", "Numpad2", "Numpad3", "Numpad4", "Numpad5", "Numpad6", "Numpad7", "Numpad8", "Numpad9",
+  "NumpadDecimal", "NumpadMultiply", "NumpadAdd", "NumLock", "NumpadDivide", "NumpadEnter",
+  "NumpadSubtract", "NumpadEqual", "NumpadComma",
   "Home", "PageUp", "Delete", "End", "PageDown",
   "ArrowLeft", "ArrowRight", "ArrowDown", "ArrowUp",
   "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12",
+  "F13", "F14", "F15", "F16", "F17", "F18", "F19", "F20",
 ]);
 
 const MODIFIER_KEY_CODES = new Set([
@@ -37,7 +42,8 @@ export function screenPoint(rect: DOMRect, width: number, height: number, x: num
 }
 
 export function attachScreenInput(video: HTMLVideoElement, send: (event: DesktopEvent) => boolean, trackpad: boolean,
-  aim?: { show(point: ScreenPoint): void; hide(): void }, initial: ScreenPoint = { x: 0.5, y: 0.5 }) {
+  aim?: { show(point: ScreenPoint): void; hide(): void }, initial: ScreenPoint = { x: 0.5, y: 0.5 },
+  isZoomed?: () => boolean) {
   const controller = new AbortController();
   const options = { signal: controller.signal };
   let cursor = initial;
@@ -87,7 +93,9 @@ export function attachScreenInput(video: HTMLVideoElement, send: (event: Desktop
     touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
     const dx = e.clientX - last.x, dy = e.clientY - last.y;
     if (multi) {
-      if (touches.size >= 2) send({ kind: "scroll", ...cursor, dx: scroll(-dx / touches.size), dy: scroll(-dy / touches.size) });
+      if (touches.size >= 2 && !isZoomed?.()) {
+        send({ kind: "scroll", ...cursor, dx: scroll(-dx / touches.size), dy: scroll(-dy / touches.size) });
+      }
       return;
     }
     if (Math.hypot(e.clientX-origin.x, e.clientY-origin.y) > 4) { moved = true; clearTimeout(dragTimer); }
@@ -137,10 +145,10 @@ export function attachScreenInput(video: HTMLVideoElement, send: (event: Desktop
     // Keep a keyboard-only route out of the captured screen.
     if (e.key === "Tab" && e.shiftKey) return;
     e.preventDefault();
-    if (e.repeat) return;
     const modifiers = eventModifiers(e);
     if (e.code && HARDWARE_KEY_CODES.has(e.code)) {
-      if (heldCodes.has(e.code)) return;
+      if (MODIFIER_KEY_CODES.has(e.code) && (e.repeat || heldCodes.has(e.code))) return;
+      if (!e.repeat && heldCodes.has(e.code)) return;
       const printable = e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey ? e.key : undefined;
       const event: DesktopEvent = printable
         ? { kind: "keydown", code: e.code, modifiers, text: printable }

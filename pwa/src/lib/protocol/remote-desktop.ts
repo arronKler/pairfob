@@ -1,4 +1,5 @@
 import { createOperationID } from "../operations";
+import { MAX_PLAINTEXT } from "./aead";
 import { ProtocolError } from "./errors";
 import { isRecord } from "./session-message";
 
@@ -12,7 +13,8 @@ export type DesktopEvent =
   | { kind: "text"; text: string }
   | { kind: "release" };
 
-export const MAX_DESKTOP_CLIPBOARD_BYTES = 256 * 1024;
+export const MAX_DESKTOP_CLIPBOARD_BYTES = 192 * 1024;
+const CLIPBOARD_ENVELOPE_ID_PLACEHOLDER = "req_" + "x".repeat(32);
 
 export type DesktopObservation = { rtp_time: number; healthy: boolean; encode_ms?: number };
 
@@ -77,7 +79,7 @@ export function bindDesktop(current: () => DesktopTransport | null) {
     },
     async restart(sdp: string) {
       if (closed) throw new ProtocolError("disconnected");
-      const result = await rpc("DesktopRestart", { desktop_id: id, sdp }, 3500);
+      const result = await rpc("DesktopRestart", { desktop_id: id, sdp }, 25_000);
       if (!isRecord(result) || typeof result.sdp !== "string") throw new ProtocolError("bad_response");
       return { sdp: result.sdp };
     },
@@ -90,9 +92,16 @@ export function bindDesktop(current: () => DesktopTransport | null) {
     async clipboardWrite(text: string): Promise<void> {
       if (closed) throw new ProtocolError("disconnected");
       if (new TextEncoder().encode(text).length > MAX_DESKTOP_CLIPBOARD_BYTES) {
-        throw new ProtocolError("too_large", "clipboard text exceeds 256 KiB");
+        throw new ProtocolError("too_large", "clipboard text exceeds 192 KiB");
       }
-      await rpc("DesktopClipboardWrite", { desktop_id: id, operation_id: createOperationID(), text }, 5000);
+      const params = { desktop_id: id, operation_id: createOperationID(), text };
+      const envelopeBytes = new TextEncoder().encode(
+        JSON.stringify({ v: 1, id: CLIPBOARD_ENVELOPE_ID_PLACEHOLDER, op: "DesktopClipboardWrite", params }),
+      ).length;
+      if (envelopeBytes > MAX_PLAINTEXT) {
+        throw new ProtocolError("too_large", "clipboard text exceeds protocol payload limit");
+      }
+      await rpc("DesktopClipboardWrite", params, 5000);
     },
     async close() {
       if (closed) return;

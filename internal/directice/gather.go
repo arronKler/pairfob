@@ -25,17 +25,44 @@ var p2pAnswerPace = answerPace{settle: 300 * time.Millisecond, local: 2 * time.S
 
 var sdpCandidate = regexp.MustCompile(`(?m)^a=candidate:`)
 
-// gatheringSignals must run before SetLocalDescription, which starts gathering.
-// It owns the peer's OnICECandidate handler.
+func isEarlyGatherCandidate(candidate *webrtc.ICECandidate) bool {
+	return candidate != nil && (candidate.Typ == webrtc.ICECandidateTypeSrflx || candidate.Typ == webrtc.ICECandidateTypeRelay)
+}
+
+// gatheringSignals must run before SetRemoteDescription / SetLocalDescription,
+// which start gathering. It owns the peer's OnICECandidate handler.
 func gatheringSignals(peer *webrtc.PeerConnection) (gathered <-chan struct{}, reflexive <-chan struct{}) {
 	found := make(chan struct{})
 	var once sync.Once
 	peer.OnICECandidate(func(candidate *webrtc.ICECandidate) {
-		if candidate != nil && candidate.Typ == webrtc.ICECandidateTypeSrflx {
+		if isEarlyGatherCandidate(candidate) {
 			once.Do(func() { close(found) })
 		}
 	})
 	return webrtc.GatheringCompletePromise(peer), found
+}
+
+// AnswerGatherer holds candidate-gathering signals attached before
+// SetRemoteDescription so fast srflx/relay candidates are never missed.
+type AnswerGatherer struct {
+	peer      *webrtc.PeerConnection
+	gathered  <-chan struct{}
+	reflexive <-chan struct{}
+}
+
+// PrepareAnswer attaches OnICECandidate and the gathering-complete promise
+// before SetRemoteDescription is called.
+func PrepareAnswer(peer *webrtc.PeerConnection) *AnswerGatherer {
+	gathered, reflexive := gatheringSignals(peer)
+	return &AnswerGatherer{peer: peer, gathered: gathered, reflexive: reflexive}
+}
+
+// SetLocalAnswer starts gathering and waits for usable direct/relay candidates.
+func (g *AnswerGatherer) SetLocalAnswer(ctx context.Context, answer webrtc.SessionDescription) error {
+	if err := g.peer.SetLocalDescription(answer); err != nil {
+		return err
+	}
+	return awaitAnswerCandidates(ctx, g.gathered, g.reflexive, func() bool { return hasLocalCandidate(g.peer) }, p2pAnswerPace)
 }
 
 func hasLocalCandidate(peer *webrtc.PeerConnection) bool {

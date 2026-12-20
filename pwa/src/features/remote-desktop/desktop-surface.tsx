@@ -77,6 +77,8 @@ export function DesktopScreen({
   const showFloatingHud = isLive && surface.touchUi && !showTouchpad;
   const showTopBar = !(surface.phoneLandscape && showFloatingHud);
   const canGestureZoom = isLive && (showTouchpad || ds.effectiveMode === "view");
+  const canDirectZoomPan = isLive && ds.zoom > 1 && !canGestureZoom && surface.touchUi && ds.effectiveMode === "control";
+  const canvasGestures = canGestureZoom || canDirectZoomPan;
 
   const [pan, setPan] = useState<ScreenPoint>({ x: 0, y: 0 });
   const [manualPan, setManualPan] = useState(false);
@@ -106,18 +108,18 @@ export function DesktopScreen({
   activePanRef.current = { x: zoomTx, y: zoomTy };
 
   useEffect(() => {
-    if (!canGestureZoom || ds.zoom <= 1) {
+    if (!isLive || ds.zoom <= 1) {
       setPan({ x: 0, y: 0 });
       setManualPan(false);
       setGesturing(false);
     }
-    if (!canGestureZoom) {
+    if (!canvasGestures) {
       gesturePointersRef.current.clear();
       pinchStartRef.current = null;
       hadPinchRef.current = false;
       lastTapRef.current = null;
     }
-  }, [canGestureZoom, ds.zoom]);
+  }, [isLive, canvasGestures, ds.zoom]);
 
   function resetPan() {
     const zero = { x: 0, y: 0 };
@@ -149,8 +151,8 @@ export function DesktopScreen({
   }
 
   function handleCanvasPointerDown(event: ReactPointerEvent<HTMLDivElement>) {
-    if (!canGestureZoom) return;
-    event.currentTarget.setPointerCapture?.(event.pointerId);
+    if (!canvasGestures) return;
+    if (canGestureZoom) event.currentTarget.setPointerCapture?.(event.pointerId);
     const pointers = gesturePointersRef.current;
     pointers.set(event.pointerId, {
       x: event.clientX,
@@ -174,7 +176,7 @@ export function DesktopScreen({
   }
 
   function handleCanvasPointerMove(event: ReactPointerEvent<HTMLDivElement>) {
-    if (!canGestureZoom) return;
+    if (!canvasGestures) return;
     const pointers = gesturePointersRef.current;
     const prev = pointers.get(event.pointerId);
     if (!prev) return;
@@ -206,7 +208,7 @@ export function DesktopScreen({
       return;
     }
 
-    if (pointers.size === 1 && !hadPinchRef.current && zoomRef.current > 1) {
+    if (canGestureZoom && pointers.size === 1 && !hadPinchRef.current && zoomRef.current > 1) {
       if (Math.hypot(event.clientX - prev.startX, event.clientY - prev.startY) <= 4) return;
       setGesturing(true);
       const curZoom = zoomRef.current;
@@ -317,6 +319,7 @@ export function DesktopScreen({
           canFullscreen={Boolean(ds.surfaceRef.current?.requestFullscreen)}
           compact={!surface.deskLayout}
           touchUi={surface.touchUi}
+          imeOpen={ds.imeOpen}
           railCollapsed={railCollapsed}
           attentionCount={attentionCount}
           activePopover={ds.activePopover}
@@ -325,6 +328,7 @@ export function DesktopScreen({
           onOpenAttention={onOpenAttention ? handleOpenAttention : undefined}
           onSwitchMode={ds.handleSwitchMode}
           onTogglePopover={togglePopover}
+          onToggleIme={() => ds.setImeOpen(prev => !prev)}
           onToggleMute={() => ds.setMuted(prev => !prev)}
           onToggleFullscreen={ds.handleToggleFullscreen}
           onDisconnect={() => ds.stopStream("disconnected", "", true)}
@@ -344,11 +348,11 @@ export function DesktopScreen({
             ...(ds.zoom > 1 ? { transform: `scale(${ds.zoom}) translate(${zoomTx}%, ${zoomTy}%)` } : {}),
             ...(canGestureZoom ? { touchAction: "none" } : {}),
           }}
-          onPointerDown={canGestureZoom ? handleCanvasPointerDown : undefined}
-          onPointerMove={canGestureZoom ? handleCanvasPointerMove : undefined}
-          onPointerUp={canGestureZoom ? handleCanvasPointerUp : undefined}
-          onPointerCancel={canGestureZoom ? event => clearCanvasPointer(event.pointerId) : undefined}
-          onLostPointerCapture={canGestureZoom ? event => clearCanvasPointer(event.pointerId) : undefined}
+          onPointerDown={canvasGestures ? handleCanvasPointerDown : undefined}
+          onPointerMove={canvasGestures ? handleCanvasPointerMove : undefined}
+          onPointerUp={canvasGestures ? handleCanvasPointerUp : undefined}
+          onPointerCancel={canvasGestures ? event => clearCanvasPointer(event.pointerId) : undefined}
+          onLostPointerCapture={canvasGestures ? event => clearCanvasPointer(event.pointerId) : undefined}
         >
           <video
             ref={ds.videoRef}

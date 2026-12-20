@@ -72,11 +72,12 @@ func (p Event) Valid() bool {
 	return false
 }
 
-const MaxClipboardBytes = 256 * 1024
+const MaxClipboardBytes = 192 * 1024
 
 var (
 	ErrUnavailable       = errors.New("remote desktop is disabled or unavailable")
-	ErrClipboardTooLarge = errors.New("clipboard text exceeds 256 KiB")
+	ErrClipboardTooLarge = errors.New("clipboard text exceeds 192 KiB")
+	ErrLocked            = errors.New("[reason:locked] Mac is locked")
 )
 
 // IsKnownReason reports whether code is a recognized structured desktop stop/failure reason.

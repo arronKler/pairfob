@@ -43,3 +43,36 @@ test("stale-picture release discards queued input before the next acknowledgemen
   while (acks.length) { acks.shift()!(); await Promise.resolve(); await Promise.resolve(); }
   expect(sent.map(e => e.kind === "text" ? e.text : e.kind)).toEqual(["0","1","2","3","release"]);
 });
+
+test("discrete input queue overflow degrades with release instead of failing the session", async () => {
+  const sent: DesktopEvent[] = [];
+  const acks: Array<() => void> = [];
+  let failed = 0;
+  let overflows = 0;
+  const queue = new DesktopInputQueue(
+    event => {
+      sent.push(event);
+      return new Promise<void>(resolve => acks.push(resolve));
+    },
+    () => { failed++; },
+    () => { overflows++; },
+  );
+  // Fill 4 in-flight + 32 queued discrete events.
+  for (let i = 0; i < 36; i++) {
+    expect(queue.send({ kind: "keydown", code: "KeyA", modifiers: 0 })).toBe(true);
+  }
+  // 37th discrete event overflows: discards pending, emits release, notifies onOverflow, never fails.
+  expect(queue.send({ kind: "keydown", code: "KeyB", modifiers: 0 })).toBe(false);
+  expect(failed).toBe(0);
+  expect(overflows).toBe(1);
+
+  while (acks.length) { acks.shift()!(); await Promise.resolve(); await Promise.resolve(); }
+  expect(sent.map(e => e.kind)).toEqual(["keydown", "keydown", "keydown", "keydown", "release"]);
+  expect(failed).toBe(0);
+
+  // Subsequent discrete input still works after overflow recovery.
+  expect(queue.send({ kind: "text", text: "ok" })).toBe(true);
+  while (acks.length) { acks.shift()!(); await Promise.resolve(); await Promise.resolve(); }
+  expect(sent.at(-1)).toEqual({ kind: "text", text: "ok" });
+  queue.close();
+});

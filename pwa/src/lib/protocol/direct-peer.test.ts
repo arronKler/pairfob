@@ -34,8 +34,9 @@ class FakeICEPeer {
   }
 
   /** The browser adds the address to the description, then announces it. */
-  gather(kind: "host" | "srflx"): void {
-    const sdp = `${this.localDescription!.sdp}a=candidate:1 1 UDP 1 192.0.2.1 5000 typ ${kind}${kind === "srflx" ? " raddr 0.0.0.0 rport 0" : ""}\r\n`;
+  gather(kind: "host" | "srflx" | "relay"): void {
+    const extra = kind === "host" ? "" : " raddr 0.0.0.0 rport 0";
+    const sdp = `${this.localDescription!.sdp}a=candidate:1 1 UDP 1 192.0.2.1 5000 typ ${kind}${extra}\r\n`;
     this.localDescription = { type: "offer", sdp, toJSON: () => ({ type: "offer", sdp }) };
     for (const listener of this.listeners.get("icecandidate") ?? []) {
       listener({ type: "icecandidate", candidate: {} } as unknown as Event);
@@ -144,6 +145,16 @@ describe("direct ICE gathering", () => {
     expect(result).toBe("reflexive");
     expect(ms).toBeLessThan(200);
     expect(connectionDiagnostics().at(-1)).toMatchObject({ event: "ice_gathered", reason: "reflexive", transport: "p2p" });
+  });
+
+  test("a relay candidate also triggers the early reflexive settle window", async () => {
+    const peer = new FakeICEPeer();
+    const waiting = wait(peer, { settleMs: 20, localMs: 300 });
+    peer.gather("host");
+    peer.gather("relay");
+    const { result, ms } = await waiting;
+    expect(result).toBe("reflexive");
+    expect(ms).toBeLessThan(200);
   });
 
   test("the offer carries an address that arrives while the first reflexive one settles", async () => {

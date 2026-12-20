@@ -13,8 +13,9 @@ import { NO_OPERATION_CAPABILITIES } from "../../lib/operations";
 import type { PairResult } from "../../lib/protocol/client";
 import type { DesktopRPC } from "../../lib/protocol/remote-desktop";
 import type { LiveSession } from "../../lib/protocol/session-types";
+import { NETWORK_MODE_KEY } from "../../lib/network-mode";
 import { attachLiveSession, setComputers, setCredential } from "../computers/catalog-store";
-import { setNetworkMode, setPhase, setSessionTransport } from "../connection/connection-store";
+import { networkMode, p2pEnabled, setNetworkMode, setPhase, setSessionTransport, applyOriginConfig } from "../connection/connection-store";
 import { replaceAgentsFromSnapshot } from "../dashboard/catalog-store";
 import { applyCapabilities } from "../operations/capabilities-store";
 import { openPaneId, selectPane, setAgentChat, setFullTerminal } from "../session/session-store";
@@ -327,4 +328,39 @@ test("phone portrait view-only desktop hides the disabled touchpad so the video 
   });
   expect(appRoot().querySelector(".rd-touch-dock")).toBeNull();
   expect(appRoot().querySelector(".rd-floating-hud")).not.toBeNull();
+});
+
+test("DesktopRoute onRetryDirect upgrades active session without overwriting persisted networkMode preference", async () => {
+  const calls: string[] = [];
+  const switched: string[] = [];
+  localStorage.setItem(NETWORK_MODE_KEY, "auto");
+  act(() => {
+    seedApp(calls);
+    applyOriginConfig({ protocol: 2, p2p: true });
+    setNetworkMode("auto");
+    setSessionTransport("relay");
+    const session = createFakeSession(calls);
+    (session as unknown as { switchTransport: (m: string) => Promise<void> }).switchTransport = async (mode: string) => {
+      switched.push(mode);
+    };
+    attachLiveSession(session);
+    applyCapabilities({ ...NO_OPERATION_CAPABILITIES, view_desktop: true, control_desktop: true }, []);
+    setScreen("desktop");
+    mountApp();
+  });
+
+  const retryBtn = [...appRoot().querySelectorAll<HTMLButtonElement>("button")].find(
+    b => b.textContent?.includes(t("desktop.retryDirect")),
+  )!;
+  expect(retryBtn).not.toBeNull();
+  expect(p2pEnabled()).toBeTrue();
+
+  await act(async () => {
+    retryBtn.click();
+    await Promise.resolve();
+  });
+
+  expect(switched).toEqual(["p2p"]);
+  expect(networkMode()).toBe("auto");
+  expect(localStorage.getItem(NETWORK_MODE_KEY)).toBe("auto");
 });
