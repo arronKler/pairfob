@@ -312,9 +312,9 @@ describe("user-facing documentation", () => {
     // Session Ruler, Workspace Media Preview, and native app download behavior.
     expect(app).toContain("**会话位置**标尺");
     expect(app).toContain("**工作区媒体预览**");
-    expect(app).toContain("原生 Android / iOS App 壳内");
+    expect(app).toContain("原生 Android / iOS App 壳内则通过原生下载桥接保存");
     expect(appEn).toContain("**Session position** ruler");
     expect(appEn).toContain("**Workspace Media Preview**");
-    expect(appEn).toContain("native Android/iOS app shell");
+    expect(appEn).toContain("native Android/iOS app shells use the native download bridge");
   });
 });
