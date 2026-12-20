@@ -28,6 +28,8 @@ final class BundledAssets implements WebViewAssetLoader.PathHandler {
         TYPES.put("svg", "image/svg+xml");
         TYPES.put("png", "image/png");
         TYPES.put("jpg", "image/jpeg");
+        TYPES.put("jpeg", "image/jpeg");
+        TYPES.put("webp", "image/webp");
         TYPES.put("ico", "image/x-icon");
         TYPES.put("woff2", "font/woff2");
         TYPES.put("woff", "font/woff");

@@ -71,11 +71,14 @@ for os in darwin linux; do
     fi
     env "${build_env[@]}" GOOS="$os" GOARCH="$arch" go build -trimpath -ldflags "$ldflags" -o "$dest" ./cmd/pairfob
     if [[ "$os" == darwin ]]; then
-      pairfob_sign_macos_binary "$dest"
+      pairfob_sign_macos_binary "$dest" "$PAIRFOB_MACOS_IDENTIFIER"
     fi
     dest="${OUT}/pairfob-chat-${os}-${arch}"
     echo "build ${dest}"
-    env "${build_env[@]}" GOOS="$os" GOARCH="$arch" go build -trimpath -ldflags "$ldflags" -o "$dest" ./cmd/pairfob-chat
+    env "${build_env[@]}" GOOS="$os" GOARCH="$arch" go build -trimpath -ldflags "-s -w" -o "$dest" ./cmd/pairfob-chat
+    if [[ "$os" == darwin ]]; then
+      pairfob_sign_macos_binary "$dest" "$PAIRFOB_MACOS_CHAT_IDENTIFIER"
+    fi
   done
 done
 

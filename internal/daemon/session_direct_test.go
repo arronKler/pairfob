@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -455,6 +456,89 @@ func TestTransportCommitRejectsFailedEpochsBeforeSeal(t *testing.T) {
 	eng.rpcTransportCommit(parent, "req_candidate", params)
 	if parent.transport != "relay" || string(parent.s2c.Key) != string(oldKey) || eng.Session(newRoute) != candidate {
 		t.Fatal("failed candidate epoch still consumed parent or candidate keys")
+	}
+}
+
+func TestTransportCommitSelfRouteDoesNotDeadlock(t *testing.T) {
+	relayLink, peerLink := mux.NewPipePair(16)
+	eng := NewEngine(nil, relayLink, runtime.NewFake())
+	route := [16]byte{11}
+	key := randomTestBytes(t, 32)
+	parent := &sess{
+		routeID: route, deviceID: "dev_direct", state: "established", transport: "relay", link: relayLink,
+		c2s: &aead.Direction{Key: append([]byte(nil), key...), Dir: aead.DirClient},
+		s2c: &aead.Direction{Key: append([]byte(nil), key...), Dir: aead.DirServer},
+	}
+	eng.mu.Lock()
+	eng.sessions[route] = parent
+	eng.byDevice[parent.deviceID] = route
+	eng.mu.Unlock()
+
+	params, _ := json.Marshal(transportCommitParams{
+		AttemptID: "p2p_0123456789abcdef",
+		RouteID:   hex.EncodeToString(route[:]),
+	})
+	done := make(chan struct{})
+	go func() {
+		eng.rpcTransportCommit(parent, "req_self", params)
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("TransportCommit with route_id == parent.routeID deadlocked")
+	}
+	replyFrame, ok := peerLink.Recv()
+	if !ok {
+		t.Fatal("recv reply failed")
+	}
+	rx := &aead.Direction{Key: append([]byte(nil), key...), Dir: aead.DirServer}
+	plain, err := aead.Open(rx, route, replyFrame.Payload)
+	if err != nil {
+		t.Fatalf("open reply: %v", err)
+	}
+	if !strings.Contains(string(plain), `"code":"conflict"`) {
+		t.Fatalf("reply = %s, want conflict", plain)
+	}
+}
+
+func TestTransportCommitConcurrentCrossSessionDoesNotDeadlock(t *testing.T) {
+	relayA, _ := mux.NewPipePair(64)
+	relayB, _ := mux.NewPipePair(64)
+	eng := NewEngine(nil, relayA, runtime.NewFake())
+	routeA, routeB := [16]byte{21}, [16]byte{22}
+	sessA := &sess{
+		routeID: routeA, deviceID: "dev_a", state: "established", transport: "relay", link: relayA,
+		s2c: &aead.Direction{Key: randomTestBytes(t, 32), Dir: aead.DirServer},
+	}
+	sessB := &sess{
+		routeID: routeB, deviceID: "dev_b", state: "established", transport: "relay", link: relayB,
+		s2c: &aead.Direction{Key: randomTestBytes(t, 32), Dir: aead.DirServer},
+	}
+	eng.mu.Lock()
+	eng.sessions[routeA] = sessA
+	eng.sessions[routeB] = sessB
+	eng.byDevice["dev_a"] = routeA
+	eng.byDevice["dev_b"] = routeB
+	eng.mu.Unlock()
+
+	paramsA, _ := json.Marshal(transportCommitParams{AttemptID: "p2p_aaaaaaaaaaaaaaaa", RouteID: hex.EncodeToString(routeB[:])})
+	paramsB, _ := json.Marshal(transportCommitParams{AttemptID: "p2p_bbbbbbbbbbbbbbbb", RouteID: hex.EncodeToString(routeA[:])})
+	done := make(chan struct{})
+	go func() {
+		var wg sync.WaitGroup
+		for i := 0; i < 32; i++ {
+			wg.Add(2)
+			go func() { defer wg.Done(); eng.rpcTransportCommit(sessA, "a", paramsA) }()
+			go func() { defer wg.Done(); eng.rpcTransportCommit(sessB, "b", paramsB) }()
+		}
+		wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("concurrent cross-session TransportCommit deadlocked")
 	}
 }
 

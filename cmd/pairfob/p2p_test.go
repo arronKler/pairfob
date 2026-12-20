@@ -668,3 +668,55 @@ func TestWebRTCSendWakesImmediatelyOnCloseWhileWaiting(t *testing.T) {
 		t.Fatalf("default sendWaitTimeout = %v, want 2s", got)
 	}
 }
+
+func TestAcceptFailureOrEarlyPeerCloseDoesNotLeakOrTriggerPrematureOnClose(t *testing.T) {
+	caller, err := webrtc.NewPeerConnection(webrtc.Configuration{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer caller.Close()
+	if _, err := caller.CreateDataChannel(p2pDataChannelLabel, nil); err != nil {
+		t.Fatal(err)
+	}
+	done := webrtc.GatheringCompletePromise(caller)
+	offer, err := caller.CreateOffer(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := caller.SetLocalDescription(offer); err != nil {
+		t.Fatal(err)
+	}
+	<-done
+
+	onCloseCalls := 0
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel() // Pre-cancelled context forces SetLocalAnswer failure during Accept.
+	acceptor := &webRTCAcceptor{configuration: webrtc.Configuration{}}
+	_, _, err = acceptor.Accept(ctx, caller.LocalDescription().SDP, func(mux.Conn, envelope.Frame) {}, func(mux.Conn) {
+		onCloseCalls++
+	})
+	if err == nil {
+		t.Fatal("expected cancelled Accept to fail")
+	}
+	time.Sleep(25 * time.Millisecond)
+	if onCloseCalls != 0 {
+		t.Fatalf("onCloseCalls = %d after failed Accept, want 0", onCloseCalls)
+	}
+
+	// Simulate early PeerConnectionStateFailed before Accept returns.
+	peer, err := webrtc.NewPeerConnection(webrtc.Configuration{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := &webRTCConn{
+		peer:          peer,
+		onClose:       func(mux.Conn) { onCloseCalls++ },
+		closeCh:       make(chan struct{}),
+		pendingAccept: true,
+	}
+	link.closeWithReason("peer_failed", nil)
+	time.Sleep(25 * time.Millisecond)
+	if !link.closed || onCloseCalls != 0 {
+		t.Fatalf("early close during Accept: closed=%v onCloseCalls=%d, want true/0", link.closed, onCloseCalls)
+	}
+}

@@ -21,7 +21,7 @@ dialog::backdrop {
 
 dialog.modal {
   width: min(23rem, calc(100vw - 32px));
-  max-height: min(40rem, calc(100dvh - 24px));
+  max-height: min(40rem, calc(var(--vv-height, 100dvh) - var(--safe-top, 0px) - 24px));
   overflow: auto;
   -webkit-overflow-scrolling: touch;
   border: 1px solid var(--line-strong);
@@ -66,7 +66,7 @@ dialog.modal:focus-visible { outline: none; }
 
 dialog.modal.help {
   width: min(22rem, calc(100vw - 40px));
-  max-height: min(70dvh, 28rem);
+  max-height: min(70dvh, calc(var(--vv-height, 100dvh) - var(--safe-top, 0px) - 24px), 28rem);
   margin: auto;
   padding: 16px 16px 18px;
 }
@@ -339,8 +339,9 @@ dialog.modal:is(.pane-menu-sheet, .diff-reading-sheet)::backdrop {
 
   dialog.modal#{$sheet} {
     margin: auto auto 0;
+    margin-bottom: var(--kb, 0px);
     width: calc(100vw - 14px);
-    max-height: calc(100dvh - 24px);
+    max-height: calc(var(--vv-height, 100dvh) - var(--safe-top, 0px) - 24px);
     border: 0;
     border-radius: 0;
     padding: 0;
@@ -363,7 +364,7 @@ dialog.modal:is(.pane-menu-sheet, .diff-reading-sheet)::backdrop {
   /* Sheets already scroll inside .sheet-body; every other modal scrolls itself,
      and that scroller has to move with the card. */
   dialog.modal:not(.sheet)#{$sheet} > form {
-    max-height: calc(100dvh - 24px);
+    max-height: calc(var(--vv-height, 100dvh) - var(--safe-top, 0px) - 24px);
     overflow-y: auto;
     -webkit-overflow-scrolling: touch;
     padding: 18px 18px calc(18px + env(safe-area-inset-bottom, 0px));
@@ -393,9 +394,9 @@ dialog.modal:is(.pane-menu-sheet, .diff-reading-sheet)::backdrop {
   /* A card is not dragged, so it has no handle, as above the breakpoint. */
   .desk-form .sheet-grab { display: none; }
 
-  dialog.modal.sheet.is-expandable#{$sheet} > form { max-height: min(64dvh, calc(100dvh - 24px)); }
+  dialog.modal.sheet.is-expandable#{$sheet} > form { max-height: min(64dvh, calc(var(--vv-height, 100dvh) - var(--safe-top, 0px) - 24px)); }
 
-  dialog.modal.sheet.is-expandable.is-expanded#{$sheet} > form { max-height: calc(100dvh - 24px); }
+  dialog.modal.sheet.is-expandable.is-expanded#{$sheet} > form { max-height: calc(var(--vv-height, 100dvh) - var(--safe-top, 0px) - 24px); }
 
   /* A finger-tracked sheet must not fight a transition, and a released one
      springs back or continues off-screen. */

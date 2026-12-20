@@ -13,7 +13,10 @@ import (
 )
 
 // dedupeWindow is how long a command id keeps its first result.
-const dedupeWindow = 5 * time.Minute
+const (
+	dedupeWindow     = 5 * time.Minute
+	maxDedupeEntries = 1024
+)
 
 type cachedResult struct {
 	err *protocol.Error
@@ -24,13 +27,14 @@ type cachedResult struct {
 type conn struct {
 	server *Server
 	nc     net.Conn
-	epoch  string
 
 	writeMu sync.Mutex
 	dedupe  map[string]cachedResult
-	sub     *hub.Subscription
 
-	closeOnce sync.Once
+	mu     sync.Mutex
+	epoch  string
+	sub    *hub.Subscription
+	closed bool
 }
 
 func newConn(server *Server, nc net.Conn) *conn {
@@ -43,7 +47,11 @@ func newConn(server *Server, nc net.Conn) *conn {
 
 // serve runs the handshake, starts the change pump, then reads commands.
 func (c *conn) serve() {
-	defer c.close()
+	var pumpWG sync.WaitGroup
+	defer func() {
+		c.close()
+		pumpWG.Wait()
+	}()
 	scanner := bufio.NewScanner(c.nc)
 	scanner.Buffer(make([]byte, 0, 64<<10), protocol.MaxLineBytes)
 
@@ -61,8 +69,15 @@ func (c *conn) serve() {
 	}
 
 	attachment, sub := c.server.hub.Attach(hello.Cursor, subscriptionBuffer)
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		sub.Close()
+		return
+	}
 	c.sub = sub
 	c.epoch = attachment.Epoch
+	c.mu.Unlock()
 	if !c.send(protocol.ServerMessage{
 		V:     protocol.Version,
 		Type:  protocol.TypeWelcome,
@@ -90,7 +105,11 @@ func (c *conn) serve() {
 	}) {
 		return
 	}
-	go c.pump()
+	pumpWG.Add(1)
+	go func() {
+		defer pumpWG.Done()
+		c.pump(sub, attachment.Epoch)
+	}()
 
 	for scanner.Scan() {
 		var message protocol.ClientMessage
@@ -131,12 +150,12 @@ func (c *conn) serve() {
 }
 
 // pump streams every change after the handshake frame.
-func (c *conn) pump() {
-	for change := range c.sub.C {
+func (c *conn) pump(sub *hub.Subscription, epoch string) {
+	for change := range sub.C {
 		message := protocol.ServerMessage{
 			V:       protocol.Version,
 			Type:    protocol.TypeChanges,
-			Epoch:   c.epoch,
+			Epoch:   epoch,
 			Seq:     change.Seq,
 			Changes: []protocol.Change{change},
 		}
@@ -150,12 +169,19 @@ func (c *conn) pump() {
 }
 
 func (c *conn) close() {
-	c.closeOnce.Do(func() {
-		if c.sub != nil {
-			c.sub.Close()
-		}
-		_ = c.nc.Close()
-	})
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		return
+	}
+	c.closed = true
+	sub := c.sub
+	c.sub = nil
+	c.mu.Unlock()
+	if sub != nil {
+		sub.Close()
+	}
+	_ = c.nc.Close()
 }
 
 func (c *conn) send(message protocol.ServerMessage) bool {
@@ -201,6 +227,22 @@ func (c *conn) pruneDedupe(now time.Time) {
 		if now.Sub(cached.at) > dedupeWindow {
 			delete(c.dedupe, id)
 		}
+	}
+	for len(c.dedupe) >= maxDedupeEntries {
+		var oldestID string
+		var oldestAt time.Time
+		first := true
+		for id, cached := range c.dedupe {
+			if first || cached.at.Before(oldestAt) {
+				oldestID = id
+				oldestAt = cached.at
+				first = false
+			}
+		}
+		if first {
+			break
+		}
+		delete(c.dedupe, oldestID)
 	}
 }
 

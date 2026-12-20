@@ -111,10 +111,23 @@ test("the returned file binding disposer prevents future keyboard and context-me
   expect(mutations).toEqual([]);
 });
 
-test("the file menu offers the P2P download only when the daemon advertises it", async () => {
+test("the file menu offers the P2P download only when the daemon advertises it and a sink exists", async () => {
+  const original = Object.getOwnPropertyDescriptor(window, "showSaveFilePicker");
+  Object.defineProperty(window, "showSaveFilePicker", { configurable: true, writable: true, value: async () => undefined });
+  try {
+    fileRow({ rename_file: true, delete_file: true, download_file: true });
+    const labels = [...sheet().querySelectorAll<HTMLButtonElement>(".menu-row")].map(button => button.textContent);
+    expect(labels.some(label => label?.includes("下载到设备"))).toBeTrue();
+  } finally {
+    if (original) Object.defineProperty(window, "showSaveFilePicker", original);
+    else Reflect.deleteProperty(window, "showSaveFilePicker");
+  }
+});
+
+test("without any download sink the file menu hides the download row even when advertised", async () => {
   fileRow({ rename_file: true, delete_file: true, download_file: true });
   const labels = [...sheet().querySelectorAll<HTMLButtonElement>(".menu-row")].map(button => button.textContent);
-  expect(labels.some(label => label?.includes("下载到设备"))).toBeTrue();
+  expect(labels.some(label => label?.includes("下载到设备"))).toBeFalse();
 });
 
 test("without download_file the file menu has no download row", async () => {

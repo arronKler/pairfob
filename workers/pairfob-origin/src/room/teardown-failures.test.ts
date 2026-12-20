@@ -1,7 +1,12 @@
 import { describe, expect, test } from "bun:test";
+import { ZERO_ROUTE } from "../crypto.ts";
+import { Typ } from "../envelope.ts";
+import { encodeJSON } from "../frames.ts";
 import { makeRoom } from "../testutil/make-room.ts";
 import { newAttachment } from "./attachment.ts";
 import type { FakeSocket } from "./fake-socket.ts";
+import { hexToRoute } from "./core.ts";
+import { onMessage } from "./ws.ts";
 
 const route = "11".repeat(16);
 const closedSend = () => new TypeError("Can't call WebSocket send() after close().");
@@ -15,12 +20,11 @@ function setup(kind: "established" | "pairing" = "established") {
   const daemon = h.accept("daemon").ws!;
   daemon.serializeAttachment(newAttachment("daemon", h.clock.t, { hello_at_ms: h.clock.t }));
   const phone = h.accept("phone").ws!;
-  phone.serializeAttachment(newAttachment("phone", h.clock.t, {
+  h.core.writeAtt(phone, newAttachment("phone", h.clock.t, {
     hello_at_ms: h.clock.t, mode: kind === "pairing" ? "pairing" : "session",
     kind, route_id: route, pair_ref: "pair",
   }));
   h.core.rebuildMaps();
-  h.store.upsertBind({ route_id: route, kind, created_at: h.clock.t, pair_ref: "pair" });
   return { h, daemon, phone };
 }
 
@@ -30,7 +34,6 @@ describe("teardown notification failures", () => {
     failSend(daemon, closedSend());
     phone.close();
     h.core.onClose(phone);
-    expect(h.store.listBinds()).toEqual([]);
     expect(h.core.findByRoute(route)).toBeNull();
     expect(h.core.att(phone)?.route_id).toBe("");
     daemon.send = () => { throw new Error("duplicate notification"); };
@@ -43,7 +46,6 @@ describe("teardown notification failures", () => {
     failSend(daemon, error);
     phone.close();
     expect(() => h.core.onClose(phone)).toThrow(error);
-    expect(h.store.listBinds()).toEqual([]);
     expect(h.core.findByRoute(route)).toBeNull();
   });
 
@@ -57,7 +59,7 @@ describe("teardown notification failures", () => {
     expect(h.core.daemon).toBeNull();
     expect(phone.closed).toBe(true);
     expect(other.closed).toBe(true);
-    expect(h.store.listBinds()).toEqual([]);
+    expect(h.core.findByRoute(route)).toBeNull();
     expect(h.core.att(phone)?.route_id).toBe("");
   });
 
@@ -73,15 +75,20 @@ describe("teardown notification failures", () => {
     expect(h.core.findByRoute(route)).toBe(phone);
   });
 
-  test("kick closes the daemon even when a phone notification fails unexpectedly", () => {
+  test("kick closes the daemon even when a phone notification fails unexpectedly", async () => {
     const { h, daemon, phone } = setup();
+    const pending: Promise<unknown>[] = [];
+    h.core.deps.waitUntil = (p) => { pending.push(p); };
+    await h.store.setAlarm(h.clock.t + 5_000);
     const error = new Error("unexpected notification failure");
     failSend(phone, error);
     expect(() => h.core.kick()).toThrow(error);
+    await Promise.all(pending);
     expect(daemon.closed).toBe(true);
     expect(phone.closed).toBe(true);
     expect(h.core.daemon).toBeNull();
-    expect(h.store.listBinds()).toEqual([]);
+    expect(h.core.findByRoute(route)).toBeNull();
+    expect(await h.store.getAlarm()).toBeNull();
   });
 
   test("closeBind clears attachment and route even if both notifications fail", () => {
@@ -91,21 +98,26 @@ describe("teardown notification failures", () => {
     failSend(daemon, closedSend());
     expect(() => h.core.closeBind(phone, "unpaired", "closed")).toThrow(error);
     expect(phone.closed).toBe(true);
-    expect(h.store.listBinds()).toEqual([]);
+    expect(h.core.findByRoute(route)).toBeNull();
     expect(h.core.att(phone)?.route_id).toBe("");
     expect(() => h.core.onClose(phone)).not.toThrow();
   });
 
-  test("replacement notifications cannot strand peers or the old pairing slot", () => {
+  test("replacement notifications cannot strand peers or the old pairing slot", async () => {
     const { h, phone } = setup();
+    const pending: Promise<unknown>[] = [];
+    h.core.deps.waitUntil = (p) => { pending.push(p); };
     const other = h.accept("phone").ws!;
     h.store.putSlot({ pair_ref: "pair", pair_loc: "loc", deadline: h.clock.t + 1000 });
+    h.index.insert({ pair_loc: "loc", daemon_id: h.core.daemonId, pair_ref: "pair", exp: h.clock.t + 1000 });
     failSend(phone, closedSend());
     expect(() => h.core.notifyReplaced()).not.toThrow();
+    await Promise.all(pending);
     expect(phone.closed).toBe(true);
     expect(other.closed).toBe(true);
-    expect(h.store.listBinds()).toEqual([]);
+    expect(h.core.findByRoute(route)).toBeNull();
     expect(h.store.loadSlot()).toBeNull();
+    expect(h.index.lookup("loc")).toBeNull();
   });
 
   test("unknown replacement notification failures propagate after all peer cleanup", () => {
@@ -128,7 +140,7 @@ describe("teardown notification failures", () => {
     expect(() => h.core.onClose(daemon)).toThrow(error);
     expect(other.closed).toBe(true);
     expect(h.core.daemon).toBeNull();
-    expect(h.store.listBinds()).toEqual([]);
+    expect(h.core.findByRoute(route)).toBeNull();
     expect(h.core.att(phone)?.route_id).toBe("");
   });
 
@@ -146,10 +158,10 @@ describe("teardown notification failures", () => {
   });
 
   test("storage failures are not converted into successful cleanup", () => {
-    const { h, daemon, phone } = setup();
+    const { h, daemon, phone } = setup("pairing");
     failSend(daemon, closedSend());
     const error = new Error("storage reset");
-    h.store.deleteBind = () => { throw error; };
+    h.store.deleteAlarmsByKindRef = () => { throw error; };
     phone.close();
     expect(() => h.core.onClose(phone)).toThrow(error);
   });
@@ -188,7 +200,7 @@ describe("teardown notification failures", () => {
     await h.core.alarm();
     expect(phone.closed).toBe(true);
     expect(h.store.loadSlot()).toBeNull();
-    expect(h.store.listBinds()).toEqual([]);
+    expect(h.core.findByRoute(route)).toBeNull();
     expect(h.store.listAlarms()).toEqual([]);
   });
 
@@ -202,5 +214,27 @@ describe("teardown notification failures", () => {
     expect(phone.closed).toBe(true);
     expect(h.store.loadSlot()).toBeNull();
     expect(h.store.listAlarms()).toEqual([]);
+  });
+
+  test("daemon route ERROR releases pairing alarms, clears att.route_id, and survives closed phone send", async () => {
+    const { h, daemon, phone } = setup("pairing");
+    h.store.upsertAlarm("pair_first_15s", route, h.clock.t + 15_000);
+    failSend(phone, closedSend());
+    const sentBefore = daemon.sent.length;
+
+    await onMessage(
+      h.core,
+      daemon,
+      encodeJSON(Typ.ERROR, hexToRoute(route), { v: 2, route_id: route, code: "unpaired" }),
+    );
+
+    expect(phone.closed).toBe(true);
+    expect(h.core.findByRoute(route)).toBeNull();
+    expect(h.core.att(phone)?.route_id).toBe("");
+    expect(h.store.listAlarms()).toEqual([]);
+
+    // Subsequent webSocketClose must not send a spurious unpaired notification back to the daemon.
+    h.core.onClose(phone);
+    expect(daemon.sent.length).toBe(sentBefore);
   });
 });

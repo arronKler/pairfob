@@ -9,7 +9,11 @@ import { connectionDiagnostics } from "../../lib/protocol/connection-diagnostics
 import type { LiveSession } from "../../lib/protocol/client";
 import type { ActionSheetController } from "../../shared/ui/overlay/action-sheet";
 import { SHARE_MAX_BYTES } from "./download-share";
+import { downloadActionAvailable } from "./download-file";
 import { DownloadPanel } from "./download-sheet";
+import { applyCapabilities, advertisedAgentKinds } from "../operations/capabilities-store";
+import { NO_OPERATION_CAPABILITIES } from "../../lib/operations";
+import { base64Decode } from "../../lib/protocol/bytes";
 
 const pause = (ms = 0) => new Promise<void>(resolve => setTimeout(resolve, ms));
 const handle = "dl_" + "a".repeat(32);
@@ -23,6 +27,7 @@ let host: HTMLElement | null = null;
 /** Navigator properties a case replaced, put back after it. */
 const navigatorOriginals = new Map<string, PropertyDescriptor | undefined>();
 let pickerOriginal: PropertyDescriptor | undefined;
+let nativeDownloadOriginal: PropertyDescriptor | undefined;
 
 function fakeModal(): ActionSheetController {
   return {
@@ -103,6 +108,10 @@ afterEach(async () => {
   if (pickerOriginal) Object.defineProperty(window, "showSaveFilePicker", pickerOriginal);
   else Reflect.deleteProperty(window, "showSaveFilePicker");
   pickerOriginal = undefined;
+  if (nativeDownloadOriginal) Object.defineProperty(window, "PairfobDownload", nativeDownloadOriginal);
+  else Reflect.deleteProperty(window, "PairfobDownload");
+  nativeDownloadOriginal = undefined;
+  applyCapabilities({ ...NO_OPERATION_CAPABILITIES }, advertisedAgentKinds());
 });
 
 test("shows the opened file and a save action", async () => {
@@ -271,4 +280,134 @@ test("a file above the share limit is not held in memory", async () => {
   expect(document.body.textContent).toContain("已保存到你的设备");
   expect(document.body.textContent).not.toContain("打开或分享");
   expect(shared).toBe(0);
+});
+
+test("downloadActionAvailable fails closed when no sink exists and enables when native bridge is present", () => {
+  applyCapabilities({ ...NO_OPERATION_CAPABILITIES, download_file: true }, advertisedAgentKinds());
+  expect(downloadActionAvailable()).toBe(false);
+
+  nativeDownloadOriginal ??= Object.getOwnPropertyDescriptor(window, "PairfobDownload");
+  Object.defineProperty(window, "PairfobDownload", {
+    configurable: true,
+    writable: true,
+    value: { postMessage: () => undefined, onmessage: null },
+  });
+  expect(downloadActionAvailable()).toBe(true);
+});
+
+test("native bridge streams chunks and verifies byte count without File System Access or SW", async () => {
+  const chunks: number[] = [];
+  let closed = false;
+  let openedMeta: { name?: string; mime?: string; size?: number } | undefined;
+  nativeDownloadOriginal ??= Object.getOwnPropertyDescriptor(window, "PairfobDownload");
+  const port = {
+    onmessage: null as ((event: { data: string }) => void) | null,
+    postMessage(raw: string) {
+      const msg = JSON.parse(raw) as { id: string; method: string; name?: string; mime?: string; size?: number; data_b64?: string };
+      queueMicrotask(() => {
+        if (msg.method === "open") {
+          openedMeta = { name: msg.name, mime: msg.mime, size: msg.size };
+          port.onmessage?.({ data: JSON.stringify({ id: msg.id, ok: true, value: { downloadId: "dl_1" } }) });
+        } else if (msg.method === "write") {
+          chunks.push(...base64Decode(msg.data_b64 || ""));
+          port.onmessage?.({ data: JSON.stringify({ id: msg.id, ok: true, value: { written: chunks.length } }) });
+        } else if (msg.method === "close") {
+          closed = true;
+          port.onmessage?.({ data: JSON.stringify({ id: msg.id, ok: true, value: { saved: true } }) });
+        }
+      });
+    },
+  };
+  Object.defineProperty(window, "PairfobDownload", { configurable: true, writable: true, value: port });
+
+  render(chunkedSession(1024, 512));
+  await openSheet();
+  await act(async () => { button("下载").click(); });
+  for (let tick = 0; tick < 10; tick += 1) await act(async () => { await pause(); });
+
+  expect(openedMeta).toEqual({ name: "app.zip", mime: "application/zip", size: 1024 });
+  expect(chunks.length).toBe(1024);
+  expect([chunks[0], chunks[511], chunks[512], chunks[1023]]).toEqual([1, 1, 2, 2]);
+  expect(closed).toBe(true);
+  expect(document.body.textContent).toContain("已保存到你的设备");
+});
+
+test("native bridge rejects mismatched byte counts instead of closing cleanly", async () => {
+  let aborted = false;
+  let closed = false;
+  nativeDownloadOriginal ??= Object.getOwnPropertyDescriptor(window, "PairfobDownload");
+  const port = {
+    onmessage: null as ((event: { data: string }) => void) | null,
+    postMessage(raw: string) {
+      const msg = JSON.parse(raw) as { id: string; method: string };
+      queueMicrotask(() => {
+        if (msg.method === "open") {
+          port.onmessage?.({ data: JSON.stringify({ id: msg.id, ok: true, value: { downloadId: "dl_bad" } }) });
+        } else if (msg.method === "write") {
+          port.onmessage?.({ data: JSON.stringify({ id: msg.id, ok: true, value: { written: 1 } }) });
+        } else if (msg.method === "close") {
+          closed = true;
+          port.onmessage?.({ data: JSON.stringify({ id: msg.id, ok: true, value: { saved: true } }) });
+        } else if (msg.method === "abort") {
+          aborted = true;
+          port.onmessage?.({ data: JSON.stringify({ id: msg.id, ok: true, value: { aborted: true } }) });
+        }
+      });
+    },
+  };
+  Object.defineProperty(window, "PairfobDownload", { configurable: true, writable: true, value: port });
+
+  const shortSession = {
+    workspaceDownloadOpen: async () => ({ ...opened, size: 1024 }),
+    workspaceDownloadRead: async () => ({ handle, offset: 0, length: 100, bytes: new Uint8Array(100), eof: true }),
+    workspaceDownloadClose: async () => ({ handle, closed: true as const }),
+  } as unknown as LiveSession;
+
+  render(shortSession);
+  await openSheet();
+  await act(async () => { button("下载").click(); });
+  for (let tick = 0; tick < 10; tick += 1) await act(async () => { await pause(); });
+
+  expect(aborted).toBe(true);
+  expect(closed).toBe(false);
+  expect(document.body.textContent).toContain("文件在电脑上已变化");
+});
+
+test("service worker download path enforces byte-count verification", async () => {
+  const swOriginal = Object.getOwnPropertyDescriptor(navigator, "serviceWorker");
+  const bcOriginal = Object.getOwnPropertyDescriptor(globalThis, "BroadcastChannel");
+  const sentMessages: Array<{ type?: string; message?: string }> = [];
+  class FakeBroadcastChannel {
+    onmessage: ((event: { data: unknown }) => void) | null = null;
+    constructor(_name: string) {
+      queueMicrotask(() => {
+        const frame = document.querySelector("iframe");
+        const id = frame?.src.match(/__pairfob_download__\/([a-f0-9]+)/)?.[1];
+        if (id) this.onmessage?.({ data: { type: "need", id } });
+      });
+    }
+    postMessage(data: { type?: string; message?: string }) { sentMessages.push(data); }
+    close() {}
+  }
+  Object.defineProperty(navigator, "serviceWorker", { configurable: true, value: { controller: {} } });
+  Object.defineProperty(globalThis, "BroadcastChannel", { configurable: true, value: FakeBroadcastChannel });
+  try {
+    const truncatedSession = {
+      workspaceDownloadOpen: async () => ({ ...opened, size: 1024 }),
+      workspaceDownloadRead: async () => ({ handle, offset: 0, length: 500, bytes: new Uint8Array(500), eof: true }),
+      workspaceDownloadClose: async () => ({ handle, closed: true as const }),
+    } as unknown as LiveSession;
+    render(truncatedSession);
+    await openSheet();
+    await act(async () => { button("下载").click(); });
+    for (let tick = 0; tick < 10; tick += 1) await act(async () => { await pause(); });
+
+    expect(sentMessages.some((m) => m.type === "error")).toBe(true);
+    expect(document.body.textContent).toContain("文件在电脑上已变化");
+  } finally {
+    if (swOriginal) Object.defineProperty(navigator, "serviceWorker", swOriginal);
+    else Reflect.deleteProperty(navigator, "serviceWorker");
+    if (bcOriginal) Object.defineProperty(globalThis, "BroadcastChannel", bcOriginal);
+    else Reflect.deleteProperty(globalThis, "BroadcastChannel");
+  }
 });

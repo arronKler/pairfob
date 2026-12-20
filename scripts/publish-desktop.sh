@@ -51,6 +51,49 @@ python3 "$ROOT/scripts/download-channel.py" preserve --channel android --origin 
 python3 "$ROOT/scripts/download-channel.py" stage-desktop --origin "$ORIGIN" --public "$PUBLIC" \
   --source "$SOURCE" --commit "$COMMIT" --receipt "$scratch/desktop.json"
 echo "staged desktop $(tr -d '[:space:]' <"$SOURCE/VERSION") at $ORIGIN/desktop"
+
+MANIFEST="$PUBLIC/desktop/release.json"
+release_key="${PAIRFOB_RELEASE_KEY:-$HOME/.config/pairfob/release-signing.key}"
+if [[ ! -f "$release_key" ]]; then
+  cat >&2 <<EOF
+publish-desktop.sh signs $MANIFEST with an Ed25519 key.
+  PAIRFOB_RELEASE_KEY=<private key file>
+  or $release_key
+Generate one with ./scripts/release-keygen.sh and keep a backup offline.
+EOF
+  exit 1
+fi
+release_pubkey="${PAIRFOB_RELEASE_PUBKEY:-}"
+if [[ -n "$release_pubkey" && -f "$release_pubkey" ]]; then
+  release_pubkey="$(tr -d '[:space:]' <"$release_pubkey")"
+fi
+if [[ -z "$release_pubkey" && -f "$HOME/.config/pairfob/release-signing.pub" ]]; then
+  release_pubkey="$(tr -d '[:space:]' <"$HOME/.config/pairfob/release-signing.pub")"
+fi
+release_pubkey="$(printf '%s' "$release_pubkey" | tr -d '[:space:]')"
+if [[ ! "$release_pubkey" =~ ^[0-9a-fA-F]{64}$ ]]; then
+  cat >&2 <<EOF
+publish-desktop.sh needs the public half of the release signing key.
+  PAIRFOB_RELEASE_PUBKEY=<64 hex characters, or a file containing them>
+  or $HOME/.config/pairfob/release-signing.pub
+EOF
+  exit 1
+fi
+release_pubkey="$(printf '%s' "$release_pubkey" | tr '[:upper:]' '[:lower:]')"
+
+releasekey=(go -C "$ROOT" run ./cmd/releasekey)
+if ! "${releasekey[@]}" sign --key "$release_key" --in "$MANIFEST" --out "$MANIFEST.sig"; then
+  rm -f "$MANIFEST.sig"
+  echo "could not sign $MANIFEST; refusing to publish an unsigned desktop manifest" >&2
+  exit 1
+fi
+if ! "${releasekey[@]}" verify --pub "$release_pubkey" --in "$MANIFEST" --sig "$MANIFEST.sig"; then
+  rm -f "$MANIFEST.sig"
+  echo "the release signing key does not match $release_pubkey" >&2
+  exit 1
+fi
+echo "signed $MANIFEST with ${release_pubkey:0:16}..."
+
 if [[ "$DEPLOY" != 1 ]]; then
   echo 'not deployed; rerun this publisher with --deploy after verification'
   exit 0
@@ -61,6 +104,20 @@ python3 "$ROOT/scripts/download-channel.py" check --receipt "$scratch/android.js
 python3 "$ROOT/scripts/download-channel.py" check --receipt "$scratch/desktop.json"
 (cd "$DOWNLOADS" && bunx wrangler deploy)
 python3 "$ROOT/scripts/download-channel.py" verify-desktop --origin "$ORIGIN" --public "$PUBLIC"
+live="$scratch/live"
+mkdir -p "$live"
+fetch_live() {
+  if ! curl --silent --show-error --fail --max-time 120 --retry 2 -o "$2" "$ORIGIN$1"; then
+    echo "could not read $ORIGIN$1 from the live download channel" >&2
+    exit 1
+  fi
+}
+fetch_live /desktop/release.json "$live/release.json"
+fetch_live /desktop/release.json.sig "$live/release.json.sig"
+if ! "${releasekey[@]}" verify --pub "$release_pubkey" --in "$live/release.json" --sig "$live/release.json.sig"; then
+  echo "the live desktop manifest does not carry a valid signature from $release_pubkey" >&2
+  exit 1
+fi
 python3 "$ROOT/scripts/download-channel.py" check --receipt "$scratch/daemon.json"
 python3 "$ROOT/scripts/download-channel.py" check --receipt "$scratch/android.json"
-echo "verified live desktop artifacts and unchanged daemon and Android channels on $ORIGIN"
+echo "verified live desktop artifacts, their signature, and unchanged daemon and Android channels on $ORIGIN"

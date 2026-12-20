@@ -263,6 +263,11 @@ func (c *Core) coreCreateConversation(ctx context.Context, conn coreTransport, h
 	if err != nil {
 		return notApplied(operationID, err)
 	}
+	if command.AgentKind != "" {
+		if err := c.validateCoreAgentKind(ctx, conn, hello, operation, command.AgentKind); err != nil {
+			return coreFailure(operationID, err)
+		}
+	}
 	if err := coreRequireMethod(hello, operation, "terminal.run"); err != nil {
 		return notApplied(operationID, err)
 	}
@@ -285,6 +290,20 @@ func (c *Core) coreCreateConversation(ctx context.Context, conn coreTransport, h
 		{Kind: EntityPane, ID: paneID},
 	}
 	return Receipt{OperationID: operationID, Outcome: OutcomeApplied, Created: created}, nil
+}
+
+func (c *Core) validateCoreAgentKind(ctx context.Context, conn coreTransport, hello coreHello, operation, kind string) error {
+	if err := coreRequireMethod(hello, operation, "templates.list"); err != nil {
+		return err
+	}
+	var templates coreTemplatesResult
+	if err := conn.Call(ctx, "templates.list", nil, &templates); err != nil {
+		return c.endCall(conn, operation, err, false, false)
+	}
+	if !containsAgent(coreAgentKinds(templates), kind) {
+		return unsupported(operation, "agent kind is not available")
+	}
+	return nil
 }
 
 func coreConversationParams(command CreateConversationCommand, workspaceID string) (map[string]any, error) {

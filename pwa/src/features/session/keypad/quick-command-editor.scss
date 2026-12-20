@@ -3,7 +3,13 @@
   was opened from stays in view above it. The bar is iOS-shaped — Cancel, the
   title, then the confirming action on the right.
 */
-dialog.modal.sheet.quick-command-sheet > form { max-height: min(78dvh, calc(100dvh - 24px)); }
+@media (max-width: 899.98px) {
+  dialog.modal.quick-command-sheet:where(:not(.popover, .desk-form)) {
+    margin-bottom: var(--kb, 0px);
+    max-height: calc(var(--vv-height, 100dvh) - var(--safe-top, 0px) - 24px);
+  }
+}
+dialog.modal.sheet.quick-command-sheet > form { max-height: min(78dvh, calc(var(--vv-height, 100dvh) - var(--safe-top, 0px) - 24px)); }
 
 .quick-sheet-bar {
   flex: none;

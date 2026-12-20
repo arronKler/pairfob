@@ -25,7 +25,7 @@ For unattended installation, use the following command; missing Herdr is still i
 curl -fsSL https://pairfob.com/install.sh | sh -s -- --non-interactive
 ```
 
-`--non-interactive` never prompts and still installs missing Herdr by default. Use `--no-install-herdr` to fail instead when Herdr is missing. `--skip-herdr-check` installs Pairfob without claiming session readiness. `--no-service` still checks Herdr; for offline preparation use `--no-service --no-enroll --skip-herdr-check`.
+`--non-interactive` never prompts and still installs missing Herdr by default. Use `--no-install-herdr` to fail instead when Herdr is missing. `--runtime auto|herdr|core` selects between Herdr and `herdr-core` (`hc`); `auto` (default) uses Herdr when present and otherwise `herdr-core`. `--skip-runtime-check` (alias `--skip-herdr-check`) installs Pairfob without verifying runtime readiness. `--no-service` still checks the selected runtime; for offline preparation use `--no-service --no-enroll --skip-runtime-check`.
 
 Later, run `pairfob setup` to check and start Herdr, or `pairfob setup --install-herdr` to install a missing dependency. `pairfob doctor` only diagnoses; it never installs or starts anything. Incompatible protocols, startup failures, and invalid `HERDR_BIN` or socket settings must be resolved before continuing. Existing Herdr sessions are never automatically upgraded or restarted. Pairfob starts only the default server; with `PAIRFOB_HERDR_AUTOSTART=0`, start the configured Herdr server yourself. See [Named Herdr sessions](/app#named-herdr-sessions) for the autostart limits.
 
@@ -42,12 +42,13 @@ Later, run `pairfob setup` to check and start Herdr, or `pairfob setup --install
 | Flag | Role |
 | --- | --- |
 | `--prefix DIR` | Install directory. A writable `/usr/local/bin` uses that; otherwise `~/.local/bin` |
+| `--runtime auto\|herdr\|core` | Runtime selection (`auto` default, `herdr`, or `core` for `herdr-core` / `hc`) |
 | `--no-service` | Binary and enroll only; no login service |
-| `--no-enroll` | Skip enrollment; service and Herdr checks still apply |
+| `--no-enroll` | Skip enrollment; service and runtime checks still apply |
 | `--no-install-herdr` | Fail instead of installing missing Herdr |
 | `--install-herdr` | Compatibility alias: install missing Herdr (the default) |
 | `--non-interactive` | Never prompt; install missing Herdr unless explicitly disabled |
-| `--skip-herdr-check` | Skip Herdr checks without claiming session readiness |
+| `--skip-runtime-check` | Skip runtime checks without claiming session readiness (`--skip-herdr-check` alias) |
 
 Also valid:
 
@@ -110,7 +111,7 @@ Replaces the binary and restarts the user service. Do not rerun the installer as
 ```sh
 pairfob service uninstall
 prefix="$(dirname "$(command -v pairfob)")"
-rm -f "$prefix/pairfob" "$prefix/pairfobd"
+rm -f "$prefix/pairfob" "$prefix/pairfobd" "$prefix/pairfob-chat"
 ```
 
 Uninstalling the service does not delete the state directory. To drop pairings too, remove `~/.config/pairfob` after you are sure you do not need those device credentials.

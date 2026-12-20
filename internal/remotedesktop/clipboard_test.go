@@ -26,7 +26,9 @@ func TestClipboardRoundTripAndBounds(t *testing.T) {
 	}
 	board := "pairfob.test.clipboard." + hex.EncodeToString(raw[:])
 
-	if got, err := readClipboardFrom(board); err != nil || got != "" {
+	if got, err := readClipboardFrom(board); errors.Is(err, ErrLocked) {
+		t.Skip("macOS GUI session is locked or headless")
+	} else if err != nil || got != "" {
 		t.Fatalf("empty pasteboard read = (%q, %v), want (\"\", nil)", got, err)
 	}
 

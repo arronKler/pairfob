@@ -10,6 +10,7 @@ use gpui::{
     FontWeight, MouseButton, MouseDownEvent, SharedString, Window,
 };
 
+use crate::app::shortcuts::hint;
 use crate::chat::attach::PendingAttachment;
 use crate::chat::wire::{ConfigOption, State};
 
@@ -61,7 +62,10 @@ impl PairfobWindow {
                 div()
                     .text_size(px(11.))
                     .text_color(tone(chrome.muted))
-                    .child("Zoom this pane with ⌘⇧↵"),
+                    .child(hint(
+                        "Zoom this pane with ⌘⇧↵",
+                        "Zoom this pane with Ctrl+Shift+Enter",
+                    )),
             )
             .into_any_element()
     }

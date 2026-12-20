@@ -14,9 +14,29 @@ import { attachmentP2PReady, scopeMatches } from "./attachments-context";
 import type { AttachmentScope } from "./attach-model";
 
 export function subscribeAttachmentP2P(listener: () => void): () => void {
-  const subscriptions = [connectionStore.subscribe(listener), computersStore.subscribe(listener),
-    capabilitiesStore.subscribe(listener), liveSession()?.onEvent?.(listener)];
-  return () => subscriptions.forEach(unsubscribe => unsubscribe?.());
+  let currentSession = liveSession();
+  let unsubSession = currentSession?.onEvent?.(listener);
+  const rebindSession = () => {
+    const nextSession = liveSession();
+    if (nextSession === currentSession) return;
+    unsubSession?.();
+    currentSession = nextSession;
+    unsubSession = currentSession?.onEvent?.(listener);
+  };
+  const subscriptions = [
+    connectionStore.subscribe(listener),
+    computersStore.subscribe(() => {
+      rebindSession();
+      listener();
+    }),
+    capabilitiesStore.subscribe(listener),
+  ];
+  return () => {
+    unsubSession?.();
+    unsubSession = undefined;
+    currentSession = null;
+    subscriptions.forEach(unsubscribe => unsubscribe?.());
+  };
 }
 
 export function useAttachmentP2PReady(): boolean {

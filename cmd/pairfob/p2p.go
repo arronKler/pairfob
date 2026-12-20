@@ -68,12 +68,13 @@ func (a *webRTCAcceptor) Accept(
 		return "", nil, err
 	}
 	link := &webRTCConn{
-		peer:      peer,
-		tcpMux:    tcpMux,
-		onFrame:   onFrame,
-		onClose:   onClose,
-		createdAt: time.Now(),
-		closeCh:   make(chan struct{}),
+		peer:          peer,
+		tcpMux:        tcpMux,
+		onFrame:       onFrame,
+		onClose:       onClose,
+		createdAt:     time.Now(),
+		closeCh:       make(chan struct{}),
+		pendingAccept: true,
 	}
 	peer.OnDataChannel(func(channel *webrtc.DataChannel) {
 		if channel.Label() != p2pDataChannelLabel || channel.Protocol() != p2pDataChannelProtocol ||
@@ -103,9 +104,10 @@ func (a *webRTCAcceptor) Accept(
 	})
 	peer.OnConnectionStateChange(func(state webrtc.PeerConnectionState) {
 		if state == webrtc.PeerConnectionStateFailed || state == webrtc.PeerConnectionStateClosed {
-			link.notifyClosedWithReason("peer_"+state.String(), nil)
+			link.closeWithReason("peer_"+state.String(), nil)
 		}
 	})
+	gatherer := directice.PrepareAnswer(peer)
 	if err := peer.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeOffer, SDP: offer}); err != nil {
 		link.Close()
 		return "", nil, err
@@ -115,7 +117,7 @@ func (a *webRTCAcceptor) Accept(
 		link.Close()
 		return "", nil, err
 	}
-	if err := directice.SetLocalAnswer(ctx, peer, answer); err != nil {
+	if err := gatherer.SetLocalAnswer(ctx, answer); err != nil {
 		link.Close()
 		return "", nil, err
 	}
@@ -124,23 +126,33 @@ func (a *webRTCAcceptor) Accept(
 		link.Close()
 		return "", nil, errors.New("WebRTC answer missing local description")
 	}
+	link.mu.Lock()
+	state := peer.ConnectionState()
+	if link.closed || state == webrtc.PeerConnectionStateFailed || state == webrtc.PeerConnectionStateClosed {
+		link.mu.Unlock()
+		link.Close()
+		return "", nil, errors.New("WebRTC peer closed during accept")
+	}
+	link.pendingAccept = false
+	link.mu.Unlock()
 	return local.SDP, link, nil
 }
 
 type webRTCConn struct {
-	peer         *webrtc.PeerConnection
-	tcpMux       ice.TCPMux
-	onFrame      func(mux.Conn, envelope.Frame)
-	onClose      func(mux.Conn)
-	mu           sync.Mutex
-	restartMu    sync.Mutex
-	channel      p2pDataChannel
-	closed       bool
-	createdAt    time.Time
-	diagnosticMu sync.Mutex
-	closeInfo    daemon.DirectCloseInfo
-	closeOnce    sync.Once
-	assembler    p2pFrameAssembler
+	peer          *webrtc.PeerConnection
+	tcpMux        ice.TCPMux
+	onFrame       func(mux.Conn, envelope.Frame)
+	onClose       func(mux.Conn)
+	mu            sync.Mutex
+	restartMu     sync.Mutex
+	channel       p2pDataChannel
+	closed        bool
+	pendingAccept bool
+	createdAt     time.Time
+	diagnosticMu  sync.Mutex
+	closeInfo     daemon.DirectCloseInfo
+	closeOnce     sync.Once
+	assembler     p2pFrameAssembler
 	// maxBuffered is 0 for the product 2 MiB cap; tests may lower it.
 	maxBuffered uint64
 	// sendWait is 0 for the product p2pSendDrainTimeout; tests may shorten it.
@@ -161,6 +173,7 @@ func (c *webRTCConn) Restart(ctx context.Context, offer string) (string, error) 
 	}
 	peer := c.peer
 	c.mu.Unlock()
+	gatherer := directice.PrepareAnswer(peer)
 	if err := peer.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeOffer, SDP: offer}); err != nil {
 		return "", err
 	}
@@ -168,7 +181,7 @@ func (c *webRTCConn) Restart(ctx context.Context, offer string) (string, error) 
 	if err != nil {
 		return "", err
 	}
-	if err := directice.SetLocalAnswer(ctx, peer, answer); err != nil {
+	if err := gatherer.SetLocalAnswer(ctx, answer); err != nil {
 		return "", err
 	}
 	local := peer.LocalDescription()
@@ -338,6 +351,12 @@ func (c *webRTCConn) Close() {
 }
 
 func (c *webRTCConn) notifyClosed() {
+	c.mu.Lock()
+	pending := c.pendingAccept
+	c.mu.Unlock()
+	if pending {
+		return
+	}
 	c.closeOnce.Do(func() {
 		// Close can run while a daemon sender still holds sess.sendMu.
 		// Deliver onClose asynchronously so handleDirectClose/closeSession

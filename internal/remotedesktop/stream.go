@@ -229,6 +229,8 @@ func (s *localStream) Restart(ctx context.Context, offerSDP string) (string, err
 		return "", errors.New("desktop restart already active")
 	}
 	defer s.restartMu.Unlock()
+	s.link.beginRestart()
+	defer s.link.endRestart()
 	rctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	stop := context.AfterFunc(s.ctx, cancel)
@@ -380,17 +382,6 @@ func (h LocalHost) Open(parent context.Context, label string, req Request) (Stre
 	ready := make(chan error, 1)
 	peer.pc.OnConnectionStateChange(link.changed)
 	go func() {
-		<-ctx.Done()
-		in.Close()
-		timer := time.NewTimer(time.Second)
-		defer timer.Stop()
-		select {
-		case <-s.done:
-		case <-timer.C:
-			cmd.Process.Kill()
-		}
-	}()
-	go func() {
 		defer close(s.done)
 		defer peer.close()
 		reader := bufio.NewReader(out)
@@ -514,6 +505,8 @@ func pumpMedia(r *bufio.Reader, p *mediaPeer) {
 
 func pumpMediaWithControl(r *bufio.Reader, p *mediaPeer, onControl func(uint64, []byte)) {
 	var hdr [13]byte
+	var lastAudioPTS uint64
+	var hasAudioPTS bool
 	for {
 		if _, err := io.ReadFull(r, hdr[:]); err != nil {
 			return
@@ -571,14 +564,25 @@ func pumpMediaWithControl(r *bufio.Reader, p *mediaPeer, onControl func(uint64, 
 			if p.audio == nil {
 				return
 			}
-			sendErr = p.audio.WriteSample(media.Sample{Data: b, Duration: 20 * time.Millisecond})
+			dur := 20 * time.Millisecond
+			if hasAudioPTS && pts > lastAudioPTS && pts-lastAudioPTS <= 200_000 {
+				dur = time.Duration(pts-lastAudioPTS) * time.Microsecond
+			}
+			if pts > 0 || hasAudioPTS {
+				lastAudioPTS = pts
+				hasAudioPTS = true
+			}
+			sendErr = p.audio.WriteSample(media.Sample{Data: b, Duration: dur})
 		default:
 			return
 		}
-		// A disconnect can race the write after the initial connection check.
+		// A disconnect or ICE restart can race the write after the initial connection check.
 		// Keep draining the helper while the media grace timer owns its lifetime.
-		if sendErr != nil && p.pc.ConnectionState() != webrtc.PeerConnectionStateDisconnected {
-			return
+		if sendErr != nil {
+			state := p.pc.ConnectionState()
+			if state != webrtc.PeerConnectionStateDisconnected && state != webrtc.PeerConnectionStateConnecting {
+				return
+			}
 		}
 	}
 }

@@ -5,6 +5,7 @@
  */
 const FILES = new Set([
   "release.json",
+  "release.json.sig",
   "VERSION",
   "SHA256SUMS",
   "pairfob-desktop-darwin-amd64",
@@ -48,6 +49,6 @@ export async function desktopDownload(
 
 function contentType(name: string): string {
   if (name === "release.json") return "application/json; charset=utf-8";
-  if (name === "VERSION" || name === "SHA256SUMS") return "text/plain; charset=utf-8";
+  if (name === "VERSION" || name === "SHA256SUMS" || name === "release.json.sig") return "text/plain; charset=utf-8";
   return "application/octet-stream";
 }

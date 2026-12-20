@@ -596,3 +596,50 @@ func TestViewSeesHubClose(t *testing.T) {
 		t.Fatalf("status = %q", state.Status)
 	}
 }
+
+func TestConcurrentCloseDuringHandshakeHasNoRaceOrLeak(t *testing.T) {
+	for iter := 0; iter < 15; iter++ {
+		rig := startRig(t, 0)
+		var wg sync.WaitGroup
+		for i := 0; i < 4; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				nc, err := net.Dial("unix", rig.path)
+				if err != nil {
+					return
+				}
+				defer nc.Close()
+				data, _ := json.Marshal(protocol.ClientMessage{V: protocol.Version, Type: protocol.TypeHello, Client: "race"})
+				_, _ = nc.Write(append(data, '\n'))
+				var buf [64]byte
+				_, _ = nc.Read(buf[:])
+			}()
+		}
+		time.Sleep(time.Millisecond)
+		if err := rig.server.Close(); err != nil {
+			t.Fatalf("iter %d close: %v", iter, err)
+		}
+		wg.Wait()
+	}
+}
+
+func TestDedupeMapIsBounded(t *testing.T) {
+	rig := startRig(t, 0)
+	v := dialView(t, rig.path)
+	v.greet(nil)
+	enabled := true
+	total := maxDedupeEntries + 25
+	for i := 0; i < total; i++ {
+		id := "cmd-" + string(rune('a'+i%26)) + "-" + time.Unix(0, int64(i)).Format("150405.000000000")
+		v.command(id, protocol.Command{Kind: protocol.CommandSetAutoAccept, Enabled: &enabled})
+		_ = v.readResult(id)
+	}
+	c := findConn(rig.server)
+	if c == nil {
+		t.Fatal("no live connection")
+	}
+	if len(c.dedupe) > maxDedupeEntries {
+		t.Fatalf("dedupe entries = %d, want <= %d", len(c.dedupe), maxDedupeEntries)
+	}
+}

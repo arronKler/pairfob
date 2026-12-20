@@ -70,6 +70,14 @@ function scrub(root: ParentNode, files: boolean): void {
         el.setAttribute("decoding", "async");
       }
     }
+    if (tag === "CODE" || tag === "PRE") {
+      const cls = el.getAttribute("class");
+      if (cls !== null) {
+        const kept = cls.trim().split(/\s+/).filter((token) => /^language-[A-Za-z0-9_+-]+$/.test(token));
+        if (kept.length) el.setAttribute("class", kept.join(" "));
+        else el.removeAttribute("class");
+      }
+    }
     if (tag === "INPUT") {
       if (el.getAttribute("type") !== "checkbox") el.remove();
       else el.setAttribute("disabled", "");

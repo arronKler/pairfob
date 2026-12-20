@@ -146,6 +146,7 @@ export function DesktopScreen({
           canFullscreen={Boolean(ds.surfaceRef.current?.requestFullscreen)}
           compact={!surface.deskLayout}
           touchUi={surface.touchUi}
+          imeOpen={ds.imeOpen}
           railCollapsed={railCollapsed}
           attentionCount={attentionCount}
           activePopover={ds.activePopover}
@@ -155,6 +156,7 @@ export function DesktopScreen({
           onOpenFiles={onOpenFiles ? handleOpenFiles : undefined}
           onSwitchMode={ds.handleSwitchMode}
           onTogglePopover={togglePopover}
+          onToggleIme={() => ds.setImeOpen(prev => !prev)}
           onToggleMute={() => ds.setMuted(prev => !prev)}
           onToggleFullscreen={ds.handleToggleFullscreen}
           onDisconnect={() => ds.stopStream("disconnected", "", true)}

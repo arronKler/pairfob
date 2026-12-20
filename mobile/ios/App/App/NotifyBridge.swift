@@ -191,11 +191,15 @@ final class PairfobNotify: NSObject, WKScriptMessageHandler, UNUserNotificationC
 
     private func status(id: String) {
         permissionState { permission in
-            let value: [String: Any] = [
-                "permission": permission,
-                "backgroundSync": UserDefaults.standard.bool(forKey: Self.syncKey),
-            ]
-            self.respond(id: id, ok: true, value: value)
+            DispatchQueue.main.async {
+                let enabled = UserDefaults.standard.bool(forKey: Self.syncKey)
+                    && UIApplication.shared.backgroundRefreshStatus == .available
+                let value: [String: Any] = [
+                    "permission": permission,
+                    "backgroundSync": enabled,
+                ]
+                self.respond(id: id, ok: true, value: value)
+            }
         }
     }
 

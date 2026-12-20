@@ -94,6 +94,12 @@ export function applyDocumentTheme(): void {
     if (pref === "auto") meta.content = CHROME[side ?? theme()];
     else meta.content = CHROME[pref];
   }
+  const notifyPort = typeof window !== "undefined"
+    ? (window as Window & { PairfobNotify?: { postMessage?: (message: string) => void } }).PairfobNotify
+    : undefined;
+  if (typeof notifyPort?.postMessage === "function") {
+    try { notifyPort.postMessage(JSON.stringify({ method: "theme", theme: theme() })); } catch { /* native bridge optional */ }
+  }
 }
 
 export function setThemePref(next: ThemePref): void {

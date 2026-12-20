@@ -13,7 +13,7 @@ herdr plugin action invoke pair --plugin pairfob
 
 The first **Pairfob: Pair a device** invocation uses the repository's existing
 installer when Pairfob is not present. That installer downloads the matching
-release from `pairfob.com`, verifies its SHA-256 checksum, enrolls the computer,
+release from `dl.pairfob.com/daemon`, verifies its SHA-256 checksum, enrolls the computer,
 and installs the normal launchd or systemd user service. Pairing then continues
 in an interactive Herdr overlay.
 

@@ -340,3 +340,94 @@ func TestLocalStreamSelectSourceAndSetQuality(t *testing.T) {
 		t.Fatalf("expected Audio=false, got %+v", qRes)
 	}
 }
+
+func TestPumpMediaAudioPTSDurationAndConnectingTolerance(t *testing.T) {
+	// Verify real audio PTS propagation through pumpMedia into TrackLocalStaticSample.
+	client, err := webrtc.NewPeerConnection(webrtc.Configuration{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	if _, err := client.AddTransceiverFromKind(webrtc.RTPCodecTypeVideo, webrtc.RTPTransceiverInit{Direction: webrtc.RTPTransceiverDirectionRecvonly}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.AddTransceiverFromKind(webrtc.RTPCodecTypeAudio, webrtc.RTPTransceiverInit{Direction: webrtc.RTPTransceiverDirectionRecvonly}); err != nil {
+		t.Fatal(err)
+	}
+	done := webrtc.GatheringCompletePromise(client)
+	offer, err := client.CreateOffer(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.SetLocalDescription(offer); err != nil {
+		t.Fatal(err)
+	}
+	<-done
+	p, err := createMedia(Request{SDP: client.LocalDescription().SDP, Audio: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.close()
+	audioStamps := make(chan uint32, 4)
+	client.OnTrack(func(track *webrtc.TrackRemote, _ *webrtc.RTPReceiver) {
+		if track.Kind() != webrtc.RTPCodecTypeAudio {
+			return
+		}
+		for i := 0; i < 3; i++ {
+			pkt, _, err := track.ReadRTP()
+			if err != nil {
+				return
+			}
+			audioStamps <- pkt.Timestamp
+		}
+	})
+	connected := make(chan struct{})
+	p.pc.OnConnectionStateChange(func(s webrtc.PeerConnectionState) {
+		if s == webrtc.PeerConnectionStateConnected {
+			select {
+			case <-connected:
+			default:
+				close(connected)
+			}
+		}
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	answer, err := p.answer(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: answer}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-connected:
+	case <-ctx.Done():
+		t.Fatal("peer did not connect")
+	}
+
+	var buf bytes.Buffer
+	// 1.000s, 1.040s (+40ms -> 1920 samples at 48kHz), 1.060s (+20ms -> 960 samples).
+	for _, pts := range []uint64{1_000_000, 1_040_000, 1_060_000} {
+		payload := []byte{0xf8, 0xff, 0xfe}
+		buf.WriteByte(2)
+		binary.Write(&buf, binary.BigEndian, uint32(len(payload)))
+		binary.Write(&buf, binary.BigEndian, pts)
+		buf.Write(payload)
+	}
+	pumpMedia(bufio.NewReader(&buf), p)
+	var ts [3]uint32
+	for i := range ts {
+		select {
+		case ts[i] = <-audioStamps:
+		case <-ctx.Done():
+			t.Fatal("missing audio RTP packet")
+		}
+	}
+	// Packet 0 -> default 20ms (960), Packet 1 -> +40ms (1920), or note WriteSample advances AFTER sending!
+	// Specifically, WriteSample writes packet N with current RTP timestamp and advances by Duration.
+	// So ts[1]-ts[0] reflects packet 0's duration (960), and ts[2]-ts[1] reflects packet 1's duration (1920 = 40ms)!
+	if ts[1]-ts[0] != 960 || ts[2]-ts[1] != 1920 {
+		t.Fatalf("audio RTP timestamp deltas = [%d, %d], want [960, 1920]", ts[1]-ts[0], ts[2]-ts[1])
+	}
+}

@@ -3,8 +3,8 @@
 package remotedesktop
 
 /*
-#cgo CFLAGS: -fblocks
-#cgo LDFLAGS: -framework Cocoa -framework Carbon -framework CoreMedia -framework CoreVideo -framework VideoToolbox -framework CoreGraphics -framework ApplicationServices -framework AudioToolbox -framework ScreenCaptureKit
+#cgo CFLAGS: -fblocks -fmodules
+#cgo LDFLAGS: -framework Cocoa -framework Carbon -framework CoreMedia -framework CoreVideo -framework VideoToolbox -framework CoreGraphics -framework ApplicationServices -framework AudioToolbox
 #include <stdlib.h>
 int pfDesktopAvailable(void);
 int pfRunDesktop(const char*,const char*,const char*,const char*,const char*,const char*);

@@ -16,43 +16,76 @@ import (
 	"pairfob/internal/directice"
 )
 
-func validateOffer(req Request) error {
+func sanitizeOffer(req Request) (string, error) {
 	var offer sdp.SessionDescription
 	if err := offer.Unmarshal([]byte(req.SDP)); err != nil {
-		return errors.New("invalid media offer")
+		return "", errors.New("invalid media offer")
 	}
-	media := map[string]int{}
-	check := func(attrs []sdp.Attribute) bool {
+	allowRelay := directice.AllowRelayCandidates()
+	directCandidates := 0
+	relayCandidates := 0
+	filter := func(attrs []sdp.Attribute) ([]sdp.Attribute, bool) {
+		filtered := make([]sdp.Attribute, 0, len(attrs))
 		for _, a := range attrs {
 			switch a.Key {
 			case "candidate":
 				c, err := ice.UnmarshalCandidate(a.Value)
-				if err != nil || (c.Type() == ice.CandidateTypeRelay && !directice.AllowRelayCandidates()) {
-					return false
+				if err != nil {
+					return nil, false
+				}
+				if c.Type() == ice.CandidateTypeRelay {
+					relayCandidates++
+					if !allowRelay {
+						continue
+					}
+				} else {
+					directCandidates++
 				}
 			case "sendonly", "sendrecv", "inactive":
-				return false
+				return nil, false
 			}
+			filtered = append(filtered, a)
 		}
-		return true
+		return filtered, true
 	}
-	if !check(offer.Attributes) {
-		return errors.New("desktop requires direct receive-only media")
+	var ok bool
+	if offer.Attributes, ok = filter(offer.Attributes); !ok {
+		return "", errors.New("desktop requires direct receive-only media")
 	}
+	media := map[string]int{}
 	for _, m := range offer.MediaDescriptions {
 		media[m.MediaName.Media]++
-		if _, ok := m.Attribute("recvonly"); !ok || !check(m.Attributes) {
-			return errors.New("desktop requires direct receive-only media")
+		if _, hasRecvOnly := m.Attribute("recvonly"); !hasRecvOnly {
+			return "", errors.New("desktop requires direct receive-only media")
+		}
+		if m.Attributes, ok = filter(m.Attributes); !ok {
+			return "", errors.New("desktop requires direct receive-only media")
 		}
 	}
-	if media["video"] != 1 || (req.Audio && (len(media) != 2 || media["audio"] != 1)) || (!req.Audio && len(media) != 1) {
-		return errors.New("unexpected media tracks")
+	if !allowRelay && relayCandidates > 0 && directCandidates == 0 {
+		return "", errors.New("desktop requires direct receive-only media")
 	}
-	return nil
+	if media["video"] != 1 || (req.Audio && (len(media) != 2 || media["audio"] != 1)) || (!req.Audio && len(media) != 1) {
+		return "", errors.New("unexpected media tracks")
+	}
+	if !allowRelay && relayCandidates > 0 {
+		raw, err := offer.Marshal()
+		if err != nil {
+			return "", errors.New("invalid media offer")
+		}
+		return string(raw), nil
+	}
+	return req.SDP, nil
+}
+
+func validateOffer(req Request) error {
+	_, err := sanitizeOffer(req)
+	return err
 }
 
 type mediaPeer struct {
 	pc           *webrtc.PeerConnection
+	gatherer     *directice.AnswerGatherer
 	video        *webrtc.TrackLocalStaticRTP
 	audio        *webrtc.TrackLocalStaticSample
 	packetizer   rtp.Packetizer
@@ -64,7 +97,8 @@ type mediaPeer struct {
 func (p *mediaPeer) close() { p.pc.Close(); p.tcp.Close() }
 
 func createMedia(req Request) (*mediaPeer, error) {
-	if err := validateOffer(req); err != nil {
+	offerSDP, err := sanitizeOffer(req)
+	if err != nil {
 		return nil, err
 	}
 	tcp, err := net.Listen("tcp", ":0")
@@ -82,7 +116,8 @@ func createMedia(req Request) (*mediaPeer, error) {
 	}
 	p := &mediaPeer{pc: pc, tcp: mux, feedback: newVideoFeedback(req.Quality)}
 	p.observations.requests = make(chan uint64, 1)
-	if err = pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeOffer, SDP: req.SDP}); err != nil {
+	p.gatherer = directice.PrepareAnswer(pc)
+	if err = pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeOffer, SDP: offerSDP}); err != nil {
 		p.close()
 		return nil, err
 	}
@@ -146,6 +181,15 @@ func (p *mediaPeer) writeFrame(data []byte, ptsMicros uint64) (uint32, bool, err
 }
 
 func (p *mediaPeer) answer(ctx context.Context) (string, error) {
+	gatherer := p.gatherer
+	p.gatherer = nil
+	if gatherer == nil {
+		gatherer = directice.PrepareAnswer(p.pc)
+	}
+	return p.answerWith(ctx, gatherer)
+}
+
+func (p *mediaPeer) answerWith(ctx context.Context, gatherer *directice.AnswerGatherer) (string, error) {
 	a, err := p.pc.CreateAnswer(nil)
 	if err != nil {
 		return "", err
@@ -160,7 +204,7 @@ func (p *mediaPeer) answer(ctx context.Context) (string, error) {
 			return "", errors.New("browser lacks a compatible desktop codec")
 		}
 	}
-	if err := directice.SetLocalAnswer(ctx, p.pc, a); err != nil {
+	if err := gatherer.SetLocalAnswer(ctx, a); err != nil {
 		return "", err
 	}
 	answer := p.pc.LocalDescription().SDP

@@ -20,8 +20,24 @@ A clone cannot enroll into production without those dashboard secrets and a
 Cloudflare login on the pairfob.com account. Keep account 2FA on. Do not put
 wrangler API tokens in the repo or in plaintext CI.
 
-## Android beta signing key
+## Release and app signing keys
 
-The beta APK signing key and its passwords stay on the release machine and are
-not in this repository. If you suspect the key was exposed, use the private
-advisory link above; do not open a public issue.
+All release and app signing credentials stay off the repository:
+
+- **Daemon Ed25519 release signing key**: `~/.config/pairfob/release-signing.key`
+  (or `PAIRFOB_RELEASE_KEY`), used by `scripts/publish-daemon.sh` and
+  `cmd/releasekey` to sign `daemon/release.json.sig`. Back up offline; never
+  commit the private key.
+- **macOS `Pairfob Daemon Signing` keychain private key**: the self-signed code
+  signing certificate (SHA-1 pinned in `scripts/macos-signing.sh`) and its
+  private key live only in the release Mac's keychain so TCC privacy grants
+  survive daemon updates.
+- **Android beta signing key**: `mobile/android/keystore.properties` and
+  `mobile/android/app/pairfob-beta.keystore` stay gitignored on the release
+  machine.
+- **iOS App Store Connect API `.p8` key**: the `.p8` private key (`ASC_KEY`),
+  key ID, issuer ID, and Apple signing identities used for TestFlight and App
+  Store uploads live only on the release machine and never enter git.
+
+If you suspect any signing key was exposed, use the private advisory link above;
+do not open a public issue.

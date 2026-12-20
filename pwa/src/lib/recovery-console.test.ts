@@ -23,3 +23,22 @@ test("binds recovery to the paired computer, its key and this phone's pairing", 
   forgetConsole(host.daemonId);
   expect(readConsole(host)).toBe("");
 });
+
+test("saveConsole and forgetConsole tolerate storage errors", () => {
+  const original = window.localStorage;
+  Object.defineProperty(window, "localStorage", {
+    configurable: true,
+    value: {
+      getItem() { throw new Error("SecurityError"); },
+      setItem() { throw new Error("QuotaExceededError"); },
+      removeItem() { throw new Error("SecurityError"); },
+    },
+  });
+  try {
+    expect(() => saveConsole(host, "https://studio.example/")).not.toThrow();
+    expect(() => forgetConsole(host.daemonId)).not.toThrow();
+    expect(readConsole(host)).toBe("");
+  } finally {
+    Object.defineProperty(window, "localStorage", { configurable: true, value: original });
+  }
+});

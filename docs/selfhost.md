@@ -131,6 +131,25 @@ with this checkout's daemon or a current release.
   or add a plaintext inspection path to the relay.
 - The generated config omits Analytics Engine. Add a `METRICS` binding
   manually if you want the Worker's counters.
+- **Worker variables (`vars`) and `--keep-vars`**: the generated
+  `wrangler.json` sets only `BUILD`, `P2P_OPEN: "1"`, and
+  `APP_ORIGINS: "https://localhost"`. Re-running `scripts/selfhost-relay.ts`
+  deploys with that generated config and replaces any variables edited in the
+  Cloudflare dashboard. If you manage extra variables in the dashboard (such as
+  `ICE_SERVERS`, `LEGACY_DAEMON_HEARTBEAT`, or `P2P_OPEN`), deploy with
+  `--keep-vars` from `workers/pairfob-origin`:
+  `bunx wrangler deploy --config ../../.dev/selfhost/<name>/wrangler.json --keep-vars`.
+- **STUN-only `ICE_SERVERS`**: by default the browser uses Pairfob's shared
+  STUN list (`stun:stun.cloudflare.com:3478`, `stun:stun.l.google.com:19302`).
+  Set `ICE_SERVERS` to a JSON array of `RTCIceServer` objects (for example
+  `[{"urls":"stun:stun.example.com:3478"}]`) to advertise custom `ice_servers`
+  on `GET /api/config`. Use `stun:` / `stuns:` URLs to customize STUN without
+  configuring TURN (the daemon's `PAIRFOB_STUN_SERVERS` also accepts STUN-only
+  URLs and ignores non-STUN schemes).
+- **`LEGACY_DAEMON_HEARTBEAT`**: omitted from the generated config (off by
+  default). Set `LEGACY_DAEMON_HEARTBEAT=1` only if you also pair older `0.1.0`
+  daemons and want the entry Worker to offload their zero-route `PING`
+  heartbeats at the edge (`workers/pairfob-origin/docs/observability.md`).
 
 ## Upgrade
 

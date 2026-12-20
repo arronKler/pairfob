@@ -14,7 +14,7 @@
     position: fixed;
     inset: auto;
     margin: 0;
-    max-height: calc(100dvh - 16px);
+    max-height: calc(var(--vv-height, 100dvh) - var(--safe-top, 0px) - 16px);
     box-shadow: var(--shadow-2);
     animation: popover-in var(--dur-1) var(--ease);
   }

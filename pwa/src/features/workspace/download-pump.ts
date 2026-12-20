@@ -17,7 +17,7 @@ export type ServiceWorkerDownloadChunk = { bytes: Uint8Array; eof: boolean };
 export type ServiceWorkerDownloadSource = () => Promise<ServiceWorkerDownloadChunk>;
 
 export type DownloadChannel = {
-  postMessage(message: unknown, transfer?: Transferable[]): void;
+  postMessage(message: unknown): void;
   close(): void;
   onmessage: ((event: { data: unknown }) => void) | null;
 };
@@ -75,11 +75,16 @@ function hiddenFrame(): DownloadFrame {
   return frame as unknown as DownloadFrame;
 }
 
-export function serviceWorkerDownloadSupported(): boolean {
+export function serviceWorkerDownloadAvailable(): boolean {
+  if (isNativeRuntime()) return false;
   return typeof navigator !== "undefined"
-    && Boolean(navigator.serviceWorker?.controller)
+    && Boolean(navigator.serviceWorker)
     && typeof BroadcastChannel === "function"
     && typeof ReadableStream === "function";
+}
+
+export function serviceWorkerDownloadSupported(): boolean {
+  return serviceWorkerDownloadAvailable() && Boolean(navigator.serviceWorker?.controller);
 }
 
 /**
@@ -149,10 +154,11 @@ export function startServiceWorkerDownload(
     if (error) reject(error);
     else resolve();
   };
-  const fail = (message: string) => {
+  const fail = (error: string | Error) => {
     if (settled) return;
+    const message = error instanceof Error ? error.message : error;
     try { channel.postMessage({ type: "error", id, message }); } catch { /* channel closed */ }
-    finish(new Error(message));
+    finish(error instanceof Error ? error : new Error(error));
   };
   const armPullTimeout = () => {
     if (settled) return;
@@ -173,7 +179,7 @@ export function startServiceWorkerDownload(
       }
       const view = chunk.bytes;
       const buffer = view.buffer.slice(view.byteOffset, view.byteOffset + view.byteLength);
-      channel.postMessage({ type: "chunk", id, bytes: buffer, eof: chunk.eof }, [buffer]);
+      channel.postMessage({ type: "chunk", id, bytes: buffer, eof: chunk.eof });
       if (chunk.eof) {
         if (pullTimer !== null) clearTimeout(pullTimer);
         pullTimer = null;
@@ -182,7 +188,7 @@ export function startServiceWorkerDownload(
         doneTimer = setTimeout(() => finish(), DONE_GRACE_MS);
       }
     } catch (error) {
-      if (!settled && !cancelled) fail(error instanceof Error ? error.message : String(error));
+      if (!settled && !cancelled) fail(error instanceof Error ? error : String(error));
     } finally {
       reading = false;
     }

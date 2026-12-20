@@ -5,9 +5,7 @@ import { encodeLiveKey } from "../keypad/live-key";
 import type { FitAddon } from "@xterm/addon-fit";
 import type { Terminal } from "@xterm/xterm";
 
-import { agentTitle } from "../../../lib/dashboard";
 import { copy, t, type LocalizedText } from "../../../lib/i18n";
-import { canInterruptAgent } from "../../connection/runtime-status";
 import { markAppPerformance } from "../../../lib/performance-marks";
 import {
   ProtocolError,
@@ -18,7 +16,6 @@ import {
 import { appRoot } from "../../../app/dom-root";
 import { showStatus } from "../../../app/notices-store";
 import { CLIENT_TERMINAL_HISTORY, scrollClientTerminal } from "./full-terminal-client-scroll";
-import { selectedAgent } from "../../dashboard/catalog-store";
 import { composeLive } from "../compose-store";
 import { liveSession } from "../../computers/catalog-store";
 import { termCols, termFit, termFontPx, setPaneTermMode, setTermGrid, type TermCols, type TermFit } from "../../settings/preferences-store";
@@ -67,13 +64,14 @@ import { FullTerminalOpenTracker } from "./full-terminal-open-tracker";
 import { FullTerminalResizeGate } from "./full-terminal-resize";
 import { terminalRoomHeight } from "./full-terminal-room";
 import { fullTerminalOptions, terminalScreenText, openWebglTerminal, WEBGL_CONTEXT_LOST, WEBGL_UNAVAILABLE } from "./full-terminal-renderer";
+import { confirmTerminalTakeover } from "./full-terminal-takeover";
 import {
   FullTerminalStatus,
   setFullTerminalDocumentMode,
 } from "./full-terminal-state";
 import { track } from "../../../lib/telemetry";
 import { guidedScrollController } from "../guided/guided-scroll";
-import { publishFullTerminalView, resetFullTerminalView, type FullTerminalViewSnapshot } from "./full-terminal-view";
+import { buildFullTerminalView, publishFullTerminalView, resetFullTerminalView } from "./full-terminal-view";
 
 let terminalRecovery: TerminalRecoveryDiagnostics | undefined;
 
@@ -122,24 +120,15 @@ const terminalStatus = new FullTerminalStatus(() => {
   emitFullTerminalView();
 });
 
-function captureFullTerminalView(): FullTerminalViewSnapshot {
-  const selected = selectedAgent();
-  return {
-    owner: fullTerminalOwnerKey(),
-    paneId: openPaneId(),
-    title: selected ? agentTitle(selected) : t("title.terminal"),
-    working: canInterruptAgent(selected?.status ?? ""),
+function emitFullTerminalView(): void {
+  const view = buildFullTerminalView({
     stage: terminalStatus.stage,
     detail: terminalStatus.detail,
-    retry: Boolean(isFullTerminal() && terminalStatus.retry && !opening && !bridgeId),
-    busy: opening,
-    composeLive: composeLive(),
+    retry: terminalStatus.retry,
+    opening,
+    bridgeId,
     keyboardOpen: keyboard?.isOpen() === true,
-  };
-}
-
-function emitFullTerminalView(): void {
-  const view = captureFullTerminalView();
+  });
   notifyFullTerminalKeyboard(view.keyboardOpen);
   publishFullTerminalView(view);
 }
@@ -457,16 +446,19 @@ async function openBridge(takeover: boolean): Promise<void> {
     frameGate.reset();
     terminalStatus.start(copy("ft.live"), "live");
     // A hardware keyboard types into the terminal once it is live, unless the
-    // list, the inspector or a dialog holds it; touch waits to be asked for keys.
-    if (hardwareKeyboard() ? sessionMayTakeFocus() : keyboard?.isOpen()) terminal?.focus();
+    // list, the inspector, a dialog, or a live compose draft holds focus; touch waits to be asked for keys.
+    if (hardwareKeyboard() ? (sessionMayTakeFocus() && !composeLive()) : keyboard?.isOpen()) terminal?.focus();
     else if (!hardwareKeyboard()) closeTerminalKeyboard();
   } catch (error) {
     if (version !== bridgeVersion || !isFullTerminal() || liveSession() !== session || openPaneId() !== paneId) return;
-    if (error instanceof ProtocolError && error.code === "conflict" && !takeover
-      && window.confirm(t("ft.takeoverAsk"))) {
-      opening = false;
-      await openBridge(true);
-      return;
+    if (error instanceof ProtocolError && error.code === "conflict" && !takeover) {
+      const confirmed = await confirmTerminalTakeover();
+      if (version !== bridgeVersion || bridgeId || !isFullTerminal() || liveSession() !== session || openPaneId() !== paneId || terminalDocumentHidden()) return;
+      if (confirmed) {
+        opening = false;
+        await openBridge(true);
+        return;
+      }
     }
     terminalStatus.fail(copy("ft.openFail", { error: messageCopy(error) }));
   } finally {

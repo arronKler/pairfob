@@ -149,3 +149,34 @@ test("a late worktree list cannot resurrect its closed modal or steal newer focu
   click(t("cancel"));
   expect(await next).toBeNull();
 });
+
+test("touch devices focus the dialog container instead of auto-focusing a field", async () => {
+  const original = window.matchMedia;
+  window.matchMedia = ((query: string) => ({
+    matches: query.includes("coarse"),
+    media: query,
+    onchange: null,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+    addListener: () => undefined,
+    removeListener: () => undefined,
+    dispatchEvent: () => false,
+  })) as typeof window.matchMedia;
+  try {
+    for (const [open, label] of [
+      [() => askCreateConversation(["codex"]), "conversation"],
+      [() => askCreateTab(["codex"]), "tab"],
+      [() => askSplitPane(["codex"]), "split"],
+      [() => askAgentPrompt(), "prompt"],
+    ] as const) {
+      let pending!: Promise<unknown>;
+      act(() => { pending = open(); });
+      const dialog = document.querySelector<HTMLDialogElement>("dialog.operation-modal")!;
+      expectSameNode(document.activeElement, dialog, label);
+      click(t("cancel"));
+      expect(await pending).toBeNull();
+    }
+  } finally {
+    window.matchMedia = original;
+  }
+});

@@ -1,5 +1,6 @@
-//! Images carried with a chat prompt: the file pick, the 8 MiB cap, and the
-//! base64 wire shape. The bytes decide the mime; an extension never does.
+//! Images carried with a chat prompt: the file pick, the 3 MiB raw / 4 MiB
+//! wire cap, and the base64 wire shape. The bytes decide the mime; an
+//! extension never does.
 
 use std::fs;
 use std::path::Path;
@@ -8,8 +9,9 @@ use base64::Engine as _;
 
 use super::wire::{Attachment, MAX_LINE};
 
-/// The server rejects a decoded attachment above this size.
-pub const MAX_ATTACHMENT_BYTES: usize = 8 * 1024 * 1024;
+/// Raw attachment cap reconciled with the 4 MiB Base64 JSONL frame limit
+/// (`3 MiB * 4/3 == 4 MiB` before JSON framing).
+pub const MAX_ATTACHMENT_BYTES: usize = 3 * 1024 * 1024;
 
 const PNG_MAGIC: &[u8] = &[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
 
@@ -62,11 +64,15 @@ pub fn from_encoded(name: String, bytes: Vec<u8>) -> Result<PendingAttachment, S
         return Err(over_limit(&name, bytes.len()));
     }
     let mime = sniff(&bytes).ok_or_else(|| not_an_image(&name))?;
-    Ok(PendingAttachment {
+    let attachment = PendingAttachment {
         name,
         mime: mime.to_owned(),
         bytes,
-    })
+    };
+    if !fits_frame("", std::slice::from_ref(&attachment)) {
+        return Err(over_frame_limit(&attachment.name));
+    }
+    Ok(attachment)
 }
 
 /// A pasted image the clipboard declared as PNG. The magic still decides.
@@ -78,19 +84,35 @@ pub fn from_png(name: String, png: Vec<u8>) -> Result<PendingAttachment, String>
     Ok(attachment)
 }
 
-/// Whether a prompt still fits the contract's 4 MiB line. Base64 grows the
-/// bytes by a third, so this limits an image on this transport well before
-/// the server's 8 MiB decoded cap would.
+/// Whether a prompt still fits the contract's 4 MiB JSONL line. Base64 grows
+/// the raw bytes by a third, so both attach-time checks and send use this bound.
 pub fn fits_frame(text: &str, attachments: &[PendingAttachment]) -> bool {
-    let mut length = 128 + escaped(text);
+    frame_bytes(text, attachments) <= MAX_LINE
+}
+
+/// Whether adding `next` keeps the prompt and existing attachments inside the
+/// 4 MiB JSONL frame limit.
+pub fn fits_additional(
+    text: &str,
+    existing: &[PendingAttachment],
+    next: &PendingAttachment,
+) -> bool {
+    frame_bytes(text, existing).saturating_add(attachment_wire_bytes(next)) <= MAX_LINE
+}
+
+fn frame_bytes(text: &str, attachments: &[PendingAttachment]) -> usize {
+    let mut length = 128usize.saturating_add(escaped(text));
     for attachment in attachments {
-        length = length
-            .saturating_add(escaped(&attachment.name))
-            .saturating_add(escaped(&attachment.mime))
-            .saturating_add(attachment.bytes.len().div_ceil(3) * 4)
-            .saturating_add(32);
+        length = length.saturating_add(attachment_wire_bytes(attachment));
     }
-    length <= MAX_LINE
+    length
+}
+
+fn attachment_wire_bytes(attachment: &PendingAttachment) -> usize {
+    escaped(&attachment.name)
+        .saturating_add(escaped(&attachment.mime))
+        .saturating_add(attachment.bytes.len().div_ceil(3) * 4)
+        .saturating_add(32)
 }
 
 /// A JSON string can grow by one byte per quote or backslash; twice the raw
@@ -115,10 +137,14 @@ fn sniff(bytes: &[u8]) -> Option<&'static str> {
 
 fn over_limit(name: &str, bytes: usize) -> String {
     format!(
-        "{name} is {:.1} MiB; attachments are limited to {} MiB",
+        "{name} is {:.1} MiB; attachments are limited to {} MiB raw (4 MiB wire frame)",
         bytes as f64 / (1024. * 1024.),
         MAX_ATTACHMENT_BYTES / (1024 * 1024)
     )
+}
+
+fn over_frame_limit(name: &str) -> String {
+    format!("{name} does not fit one 4 MiB chat frame once Base64-encoded")
 }
 
 fn not_an_image(name: &str) -> String {
@@ -166,7 +192,30 @@ mod tests {
         file.set_len((MAX_ATTACHMENT_BYTES + 1) as u64).unwrap();
         let error = from_path(&path).unwrap_err();
         assert!(error.contains("huge.png"), "{error}");
-        assert!(error.contains("8 MiB"), "{error}");
+        assert!(error.contains("3 MiB"), "{error}");
+    }
+
+    #[test]
+    fn an_image_at_three_mib_that_overflows_the_wire_frame_is_refused_at_attach_time() {
+        let mut bytes = vec![0u8; MAX_ATTACHMENT_BYTES];
+        bytes[..PNG_MAGIC.len()].copy_from_slice(PNG_MAGIC);
+        let error = from_encoded("three.png".into(), bytes).unwrap_err();
+        assert!(error.contains("4 MiB"), "{error}");
+    }
+
+    #[test]
+    fn combined_attachments_exceeding_one_frame_are_refused_at_attach_time() {
+        let half = PendingAttachment {
+            name: "half.png".into(),
+            mime: "image/png".into(),
+            bytes: vec![0; 2 * 1024 * 1024],
+        };
+        assert!(fits_additional("hello", &[], &half));
+        assert!(!fits_additional(
+            "hello",
+            std::slice::from_ref(&half),
+            &half
+        ));
     }
 
     #[test]

@@ -1,5 +1,5 @@
 import { ROOM_DDL } from "./schema.ts";
-import type { AlarmKind, AlarmRow, BindRow, MetaRow, PairSlot, RoomStore, StoreStats, TicketRow } from "./types.ts";
+import type { AlarmKind, AlarmRow, MetaRow, PairSlot, RoomStore, StoreStats, TicketRow } from "./types.ts";
 
 interface SqlExec {
   exec<T = Record<string, unknown>>(query: string, ...binds: unknown[]): {
@@ -212,32 +212,5 @@ export class CfStore implements RoomStore {
   dueAlarms(now: number): AlarmRow[] {
     this.ensureSchema();
     return this.exec<AlarmRow>("SELECT id, at, kind, ref FROM alarms WHERE at <= ? ORDER BY at, id LIMIT 128", now).toArray() as AlarmRow[];
-  }
-
-  upsertBind(row: BindRow): void {
-    this.ensureSchema();
-    this.exec(
-      "INSERT INTO binds (route_id, kind, created_at, pair_ref) VALUES (?, ?, ?, ?) ON CONFLICT(route_id) DO UPDATE SET kind = excluded.kind, created_at = excluded.created_at, pair_ref = excluded.pair_ref",
-      row.route_id,
-      row.kind,
-      row.created_at,
-      row.pair_ref,
-    );
-  }
-
-  deleteBind(routeId: string): void {
-    this.ensureSchema();
-    this.exec("DELETE FROM binds WHERE route_id = ?", routeId);
-  }
-
-  listBinds(): BindRow[] {
-    this.ensureSchema();
-    return this.exec<BindRow>("SELECT route_id, kind, created_at, pair_ref FROM binds").toArray();
-  }
-
-  deleteGhostBinds(liveRouteIds: Set<string>): void {
-    this.ensureSchema();
-    const rows = this.listBinds();
-    for (const r of rows) if (!liveRouteIds.has(r.route_id)) this.deleteBind(r.route_id);
   }
 }

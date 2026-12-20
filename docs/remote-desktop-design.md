@@ -4,7 +4,7 @@
 
 UU 远程提供的多屏、手柄、按键映射、文件传输、远程唤醒和隐私屏可作为体验参照。Pairfob 的优先级是从正在处理的机器一键进入桌面，可靠地完成点击、拖动、输入中文和切屏。游戏支持还需要相对鼠标、帧间隔稳定和主机侧手柄设备，不能凭播放器支持高帧率就宣布完成。[网易 UU 远程](https://adl.netease.com/d/g/uuremote/c/brand_broadcast1)
 
-当前工作区已完整接入 macOS 13+ 被控端与三端 PWA 桌面视图（底部标签／宽屏左栏／电脑设置入口），并实现了全部 10 个直连 P2P 桌面 RPC：`DesktopOpen`、`DesktopPing`、`DesktopInput`、`DesktopClose`、`DesktopRestart`、`DesktopClipboardRead`、`DesktopClipboardWrite`、`DesktopSources`、`DesktopSelectSource`、`DesktopSetQuality`（协议细节见[远程桌面协议](../proto/remote-desktop.md)）。已落地能力包括：`"all"` 多显示器授权与会话内热切显示器、画质档位与系统声音热重配、硬件键盘长按连发（autorepeat）、VideoToolbox `PrioritizeEncodingSpeedOverQuality` 低延迟编码速度提示、Mac 顶部菜单栏 `Pairfob ●` 及全局紧急停止快捷键 `⌃⌥⌘⎋`（`Control-Option-Command-Esc`）、手机／平板「触控板」与「直接点按」双指捏合缩放及放大平移、双向手动文本剪贴板（256 KiB 上限）、短暂断网自动 ICE 恢复、外接电源防休眠（`pairfob desktop standby-on` / `standby-off`）与独立 Mac 恢复控制台，以及可选的自建 STUN/TURN 配置。[浏览器验收夹具](../pwa/qa/README.md#remote-desktop)使用合成画面，便于复查直连、音视频、输入、缩放和断连。
+当前工作区已完整接入 macOS 13+ 被控端与三端 PWA 桌面视图（底部标签／宽屏左栏／电脑设置入口），并实现了全部 10 个直连 P2P 桌面 RPC：`DesktopOpen`、`DesktopPing`、`DesktopInput`、`DesktopClose`、`DesktopRestart`、`DesktopClipboardRead`、`DesktopClipboardWrite`、`DesktopSources`、`DesktopSelectSource`、`DesktopSetQuality`（协议细节见[远程桌面协议](../proto/remote-desktop.md)）。已落地能力包括：`"all"` 多显示器授权与会话内热切显示器、画质档位与系统声音热重配、硬件键盘长按连发（autorepeat）、VideoToolbox `PrioritizeEncodingSpeedOverQuality` 低延迟编码速度提示、Mac 顶部菜单栏 `Pairfob ●` 及全局紧急停止快捷键 `⌃⌥⌘⎋`（`Control-Option-Command-Esc`）、手机／平板「触控板」与「直接点按」双指捏合缩放及放大平移、双向手动文本剪贴板（192 KiB 上限，读写均需控制权限）、短暂断网自动 ICE 恢复、外接电源防休眠（`pairfob desktop standby-on` / `standby-off`）与独立 Mac 恢复控制台，以及可选的自建 STUN/TURN 配置。[浏览器验收夹具](../pwa/qa/README.md#remote-desktop)使用合成画面，便于复查直连、音视频、输入、缩放和断连。
 
 尚未实现、留待后续里程碑的部分：Windows / Linux 被控端采集与输入、多观看者并发及独立的控制权申请／释放仲裁（`DesktopControlAcquire` / `DesktopControlRelease`）、120fps / 4K / HDR 与游戏向输入（指针锁定／相对鼠标、手柄与触屏映射）、隐私屏与无线副屏／虚拟显示器，以及正式链路的真机物理 LED／光电二极管端到端延迟与跨 NAT 现网压测基线（此前手机记录的 P95 109.4 ms 来自独立延迟原型）。
 
@@ -84,7 +84,7 @@ Pairfob PWA ─ 原有配对及直连升级 ─ Worker / DaemonRoom ─ daemon
 | `DesktopRestart` | 已实现 | 媒体链路短暂中断时在既有 `desktop_id` 上完成 ICE 重启协商，无需重开整条采集与会话 |
 | `DesktopSelectSource` | 已实现 | 使用新 `operation_id` 在已授权的多显示器间热切换采集目标，重新校验授权并释放按键 |
 | `DesktopSetQuality` | 已实现 | 使用新 `operation_id` 在会话内热切换画质档位（均衡／文字清晰／流畅）及系统声音开关，VideoToolbox 启用 `PrioritizeEncodingSpeedOverQuality` 速度优先提示 |
-| `DesktopClipboardRead` / `DesktopClipboardWrite` | 已实现 | 用户手动触发的双向纯文本剪贴板同步（256 KiB 上限，无后台轮询；写入需控制权限） |
+| `DesktopClipboardRead` / `DesktopClipboardWrite` | 已实现 | 用户手动触发的双向纯文本剪贴板同步（192 KiB 上限，无后台轮询；读写均需控制权限及未锁屏 Mac） |
 | `DesktopClose` | 已实现 | 使用新 `operation_id` 结束采集、音轨、输入与媒体连接并回收资源，同时支持从 Mac 菜单栏 `Pairfob ●` 或全局热键 `⌃⌥⌘⎋` 主动停流 |
 | `DesktopControlAcquire` / `Release` | 后续里程碑 | 多观看者并发下的独立单写者控制权申请／释放仲裁；当前单槽位模型由 `DesktopOpen` 的 `control` 权限直接授予 |
 

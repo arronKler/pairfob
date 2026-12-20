@@ -21,9 +21,13 @@ export async function handleClientHello(room: RoomCore, ws: RoomSocket, frame: F
     reject(ws, "unbound", "HELLO_CLIENT on non-phone websocket");
     return;
   }
-  if (att.hello_at_ms && att.mode === "hello" && att.kind === "none") {
-    sendErr(ws, "unbound", "duplicate HELLO_CLIENT");
-    ws.close(1000, "unbound");
+  if (att.hello_at_ms !== 0) {
+    if (att.route_id) {
+      room.closeBind(ws, "unbound", "duplicate HELLO_CLIENT");
+    } else {
+      sendErr(ws, "unbound", "duplicate HELLO_CLIENT");
+      ws.close(1000, "unbound");
+    }
     return;
   }
   const now = room.now();
@@ -85,7 +89,6 @@ export async function handleSessionAttach(room: RoomCore, ws: RoomSocket, frame:
   att.route_id = hex;
   att.created_ms = now;
   room.writeAtt(ws, att);
-  room.store.upsertBind({ route_id: hex, kind: "resumehello", created_at: now, pair_ref: "" });
   room.noteBind("resumehello");
   await syncHeapAlarm(room);
 
@@ -116,7 +119,6 @@ export async function handleSessionEstablished(room: RoomCore, ws: RoomSocket, f
   }
   att.kind = "established";
   room.writeAtt(client, att);
-  room.store.upsertBind({ route_id: att.route_id, kind: "established", created_at: att.created_ms, pair_ref: "" });
   room.noteBind("established");
   room.deps.activity?.(room.now());
   await syncHeapAlarm(room);
@@ -144,9 +146,13 @@ export function handleDaemonError(room: RoomCore, ws: RoomSocket, frame: Frame):
     }
     const client = room.findByRoute(want);
     if (!client) return;
-    client.send(encode(frame));
+    try {
+      client.send(encode(frame));
+    } catch {
+      /* already closed */
+    }
     const att = room.att(client);
-    if (att?.route_id) room.deleteBind(att.route_id);
+    if (att) room.releaseBind(client, att);
     try {
       client.close(1000, code);
     } catch {
@@ -160,6 +166,12 @@ export function handleDaemonError(room: RoomCore, ws: RoomSocket, frame: Frame):
   }
   for (const c of room.sockets()) {
     const a = room.att(c);
-    if (a?.role === "phone") c.send(encode(frame));
+    if (a?.role === "phone") {
+      try {
+        c.send(encode(frame));
+      } catch {
+        /* already closed */
+      }
+    }
   }
 }

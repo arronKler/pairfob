@@ -14,7 +14,7 @@ const LATEST_APK = "/android/beta/latest.apk";
 const APK = /^\/android\/beta\/[A-Za-z0-9._-]+\.apk$/;
 
 function cors(req: Request): Record<string, string> {
-  if (req.headers.get("Origin") !== APP_ORIGIN) return {};
+  if (req.headers.get("Origin") !== APP_ORIGIN) return { Vary: "Origin" };
   return {
     "Access-Control-Allow-Origin": APP_ORIGIN,
     "Access-Control-Allow-Credentials": "true",
@@ -67,22 +67,42 @@ export default {
       return new Response(null, { status: 404, headers: { "Cache-Control": "no-store" } });
     }
     if (req.method === "OPTIONS" && path === MANIFEST) {
+      const origin = req.headers.get("Origin");
+      const extra: Record<string, string> = {
+        "Cache-Control": "no-store",
+        Vary: "Origin",
+      };
+      if (origin === APP_ORIGIN) {
+        const requested = (req.headers.get("Access-Control-Request-Headers") || "")
+          .toLowerCase()
+          .split(",")
+          .map((header) => header.trim())
+          .filter((header) => header === "cache-control" || header === "pragma");
+        extra["Access-Control-Allow-Origin"] = APP_ORIGIN;
+        extra["Access-Control-Allow-Credentials"] = "true";
+        extra["Access-Control-Allow-Methods"] = "GET, HEAD, OPTIONS";
+        extra["Access-Control-Allow-Headers"] = requested.length ? requested.join(", ") : "content-type";
+        extra["Access-Control-Max-Age"] = "600";
+        extra.Vary = "Origin, Access-Control-Request-Headers";
+      }
+      return new Response(null, { status: 204, headers: headers(new Response(null), extra) });
+    }
+    if (req.method !== "GET" && req.method !== "HEAD") {
       return new Response(null, {
-        status: 204,
+        status: 405,
         headers: headers(new Response(null), {
-          ...cors(req),
-          "Access-Control-Allow-Methods": "GET, OPTIONS",
-          "Access-Control-Allow-Headers": "content-type",
-          "Access-Control-Max-Age": "600",
+          Allow: path === MANIFEST ? "GET, HEAD, OPTIONS" : "GET, HEAD",
+          "Cache-Control": "no-store",
         }),
       });
     }
-    if (path === LATEST_APK && (req.method === "GET" || req.method === "HEAD")) {
+    if (path === LATEST_APK) {
       return latestAPK(env, url);
     }
     const res = await env.ASSETS.fetch(req);
+    const body = req.method === "HEAD" ? null : res.body;
     if (path === MANIFEST) {
-      return new Response(res.body, {
+      return new Response(body, {
         status: res.status,
         headers: headers(res, {
           "Content-Type": "application/json; charset=utf-8",
@@ -92,7 +112,7 @@ export default {
       });
     }
     if (APK.test(path)) {
-      return new Response(res.body, {
+      return new Response(body, {
         status: res.status,
         headers: headers(res, res.ok
           ? {
@@ -105,6 +125,6 @@ export default {
           }),
       });
     }
-    return new Response(res.body, { status: res.status, headers: headers(res, { "Cache-Control": "no-store" }) });
+    return new Response(body, { status: res.status, headers: headers(res, { "Cache-Control": "no-store" }) });
   },
 };

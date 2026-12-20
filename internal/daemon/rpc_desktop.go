@@ -140,7 +140,9 @@ func (e *Engine) rpcDesktopOpen(s *sess, id string, raw json.RawMessage) {
 			return
 		}
 		e.desktopPreempting = true
-		prev.closeReason = "preempted"
+		if prev.closeReason == "" {
+			prev.closeReason = "preempted"
+		}
 		prev.cancel()
 		e.mu.Unlock()
 
@@ -326,6 +328,26 @@ func (e *Engine) rpcDesktopCommand(s *sess, id, op string, raw json.RawMessage) 
 		e.replyErr(s, id, "invalid_argument", "invalid desktop session")
 		return
 	}
+	switch op {
+	case "DesktopClose":
+		if !operationName.MatchString(p.Operation) || p.Event != nil || p.Sequence != 0 {
+			e.replyErr(s, id, "invalid_argument", "invalid desktop close")
+			return
+		}
+	case "DesktopPing":
+		if p.Event != nil || p.Operation != "" || p.Sequence != 0 {
+			e.replyErr(s, id, "invalid_argument", "invalid desktop ping")
+			return
+		}
+	case "DesktopInput":
+		if p.Event == nil || !p.Event.Valid() || p.Sequence == 0 || p.Operation != p.Desktop+"_"+strconv.FormatUint(p.Sequence, 10) {
+			e.replyErr(s, id, "invalid_argument", "invalid desktop input")
+			return
+		}
+	default:
+		e.replyErr(s, id, "unknown_op", op)
+		return
+	}
 	policy := e.desktopPolicy()
 	e.mu.Lock()
 	slot := e.desktop
@@ -337,7 +359,7 @@ func (e *Engine) rpcDesktopCommand(s *sess, id, op string, raw json.RawMessage) 
 	owned := slot != nil && slot.owner == s && slot.id == p.Desktop
 	archivedReason, archived := s.desktopEnded.byID[p.Desktop]
 	_, legacy := s.desktopOpens.legacy[p.Desktop]
-	if op == "DesktopClose" && operationName.MatchString(p.Operation) && p.Event == nil && p.Sequence == 0 && (owned || archived || legacy) {
+	if op == "DesktopClose" && (owned || archived || legacy) {
 		if !owned {
 			// The media peer may have stopped before the close RPC arrived.
 			e.mu.Unlock()
@@ -360,8 +382,14 @@ func (e *Engine) rpcDesktopCommand(s *sess, id, op string, raw json.RawMessage) 
 	if !ok {
 		return
 	}
-	if op == "DesktopPing" && p.Event == nil && p.Operation == "" && p.Sequence == 0 {
-		slot.lease.Reset(4 * time.Second)
+	if op == "DesktopPing" {
+		if slot.lease != nil {
+			leaseWindow := 4 * time.Second
+			if slot.restarting {
+				leaseWindow = directRestartTimeout + 4*time.Second
+			}
+			slot.lease.Reset(leaseWindow)
+		}
 		observer, ok := slot.stream.(interface {
 			Observe(bool, bool) remotedesktop.StreamObservation
 		})
@@ -373,7 +401,7 @@ func (e *Engine) rpcDesktopCommand(s *sess, id, op string, raw json.RawMessage) 
 		}
 		return
 	}
-	if op != "DesktopInput" || !slot.control || p.Event == nil || !p.Event.Valid() || p.Sequence != slot.sequence+1 || p.Operation != slot.id+"_"+strconv.FormatUint(p.Sequence, 10) {
+	if !slot.control || p.Sequence != slot.sequence+1 {
 		e.mu.Unlock()
 		e.replyErr(s, id, "forbidden", "invalid or stale desktop input")
 		return

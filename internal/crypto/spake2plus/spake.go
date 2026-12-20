@@ -135,8 +135,14 @@ func (p *Prover) Finish(shareV []byte) (Keys, error) {
 	wNx, wNy := curve.ScalarMult(nx, ny, pad32(p.W0))
 	nNx, nNy := neg(wNx, wNy)
 	tx, ty := curve.Add(Yx, Yy, nNx, nNy)
+	if tx.Sign() == 0 && ty.Sign() == 0 {
+		return Keys{}, errors.New("invalid SPAKE2+ share: identity element")
+	}
 	Zx, Zy := curve.ScalarMult(tx, ty, pad32(p.x))
 	Vx, Vy := curve.ScalarMult(tx, ty, pad32(p.W1))
+	if (Zx.Sign() == 0 && Zy.Sign() == 0) || (Vx.Sign() == 0 && Vy.Sign() == 0) {
+		return Keys{}, errors.New("invalid SPAKE2+ derived point: identity element")
+	}
 	return ComputeKeys(p.context, p.idP, p.idV, p.ShareP, shareV,
 		elliptic.Marshal(curve, Zx, Zy), elliptic.Marshal(curve, Vx, Vy), p.W0), nil
 }
@@ -176,12 +182,18 @@ func (v *Verifier) FinishWithY(shareP []byte, y *big.Int) (shareV []byte, keys K
 	wMx, wMy := curve.ScalarMult(mx, my, pad32(v.W0))
 	nMx, nMy := neg(wMx, wMy)
 	tx, ty := curve.Add(Xx, Xy, nMx, nMy)
+	if tx.Sign() == 0 && ty.Sign() == 0 {
+		return nil, Keys{}, errors.New("invalid SPAKE2+ share: identity element")
+	}
 	Zx, Zy := curve.ScalarMult(tx, ty, pad32(y))
 	Lx, Ly, err := unmarshal(v.L)
 	if err != nil {
 		return nil, Keys{}, err
 	}
 	Vx, Vy := curve.ScalarMult(Lx, Ly, pad32(y))
+	if (Zx.Sign() == 0 && Zy.Sign() == 0) || (Vx.Sign() == 0 && Vy.Sign() == 0) {
+		return nil, Keys{}, errors.New("invalid SPAKE2+ derived point: identity element")
+	}
 	keys = ComputeKeys(v.context, v.idP, v.idV, shareP, v.ShareV,
 		elliptic.Marshal(curve, Zx, Zy), elliptic.Marshal(curve, Vx, Vy), v.W0)
 	return v.ShareV, keys, nil

@@ -67,6 +67,9 @@ export class DesktopConnection {
           void this.finishMedia(t("desktop.ended"), error instanceof ProtocolError ? error.code : undefined);
         }
       },
+      () => {
+        if (!this.stopped && !this.ending) this.requireFreshEvidence();
+      },
     );
     this.peer = new RTCPeerConnection({ iceServers: directIceServers() });
     const stream = new MediaStream();
@@ -88,15 +91,10 @@ export class DesktopConnection {
       if (state === "disconnected") {
         // Mobile Wi-Fi/5G handoffs often dip through transient "disconnected" before
         // recovering. Pause input, attempt one bounded ICE restart, and allow a brief
-        // grace window before tearing down.
+        // grace window before tearing down (paused while DesktopRestart is in flight).
         if (!this.disconnectGrace) {
           this.requireFreshEvidence();
-          this.disconnectGrace = window.setTimeout(() => {
-            this.disconnectGrace = 0;
-            if (!this.stopped && !this.ending && this.peer.connectionState !== "connected") {
-              void this.finishMedia(t("desktop.ended"), "disconnected");
-            }
-          }, ICE_DISCONNECT_GRACE_MS);
+          this.scheduleDisconnectGrace();
         }
         if (!this.restartAttemptedForOutage) {
           this.restartAttemptedForOutage = true;
@@ -169,7 +167,7 @@ export class DesktopConnection {
       if (this.ending) return;
       this.sampleDecodedFrames();
       const now = performance.now();
-      if (this.health.expired(now)) return void this.finishMedia(t("desktop.noVideo"));
+      if (!this.restartAbort && this.health.expired(now)) return void this.finishMedia(t("desktop.noVideo"));
       this.syncStall(now);
       if (this.pinging) return;
       this.pinging = true;
@@ -206,9 +204,17 @@ export class DesktopConnection {
       await this.video.play();
     } catch (error) {
       if (this.stopped || this.ending) return;
-      if (!(error instanceof DOMException && error.name === "NotAllowedError" && audio)) throw error;
+      const isNotAllowed = (err: unknown) =>
+        (typeof DOMException !== "undefined" && err instanceof DOMException && err.name === "NotAllowedError")
+        || (err instanceof Error && err.name === "NotAllowedError");
+      if (!isNotAllowed(error)) throw error;
       this.video.muted = true;
-      await this.video.play();
+      try {
+        await this.video.play();
+      } catch (retryError) {
+        if (this.stopped || this.ending) return;
+        if (!isNotAllowed(retryError)) throw retryError;
+      }
     }
   }
 
@@ -314,6 +320,7 @@ export class DesktopConnection {
 
   async readClipboard(): Promise<string> {
     if (this.stopped || this.ending || !this.mediaOpened) throw new ProtocolError("disconnected");
+    if (!this.control) throw new ProtocolError("forbidden");
     if (!this.rpc.clipboardRead) throw new ProtocolError("unsupported");
     return this.rpc.clipboardRead();
   }
@@ -418,7 +425,20 @@ export class DesktopConnection {
         await this.peer.setLocalDescription({ type: "rollback" }).catch(() => {});
       }
       if (this.restartAbort === restartController) this.restartAbort = null;
+      if (!this.stopped && !this.ending && this.peer.connectionState === "disconnected" && !this.disconnectGrace) {
+        this.scheduleDisconnectGrace();
+      }
     }
+  }
+
+  private scheduleDisconnectGrace() {
+    if (this.disconnectGrace) return;
+    this.disconnectGrace = window.setTimeout(() => {
+      this.disconnectGrace = 0;
+      if (this.stopped || this.ending || this.peer.connectionState === "connected") return;
+      if (this.restartAbort) return;
+      void this.finishMedia(t("desktop.ended"), "disconnected");
+    }, ICE_DISCONNECT_GRACE_MS);
   }
 
   private clearDisconnectGrace() {

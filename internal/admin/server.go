@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -23,21 +25,45 @@ const (
 var PairNewTimeout = 30 * time.Second
 
 func Serve(ln net.Listener, svc Service) error {
+	return serve(ln, svc, peerCredentials)
+}
+
+func serve(ln net.Listener, svc Service, readCreds func(*net.UnixConn) (int, uint32, error)) error {
 	if svc == nil {
 		return errors.New("admin service is required")
 	}
+	var wg sync.WaitGroup
+	defer wg.Wait()
 	for {
 		conn, err := ln.Accept()
 		if err != nil {
 			return err
 		}
-		go handleConn(conn, svc)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			handleConnWith(conn, svc, readCreds)
+		}()
 	}
 }
 
 func handleConn(conn net.Conn, svc Service) {
+	handleConnWith(conn, svc, peerCredentials)
+}
+
+func handleConnWith(conn net.Conn, svc Service, readCreds func(*net.UnixConn) (int, uint32, error)) {
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(adminTimeout))
+	u, ok := conn.(*net.UnixConn)
+	if !ok {
+		_ = json.NewEncoder(conn).Encode(errResult(errors.New("cannot verify local operator")))
+		return
+	}
+	_, uid, err := readCreds(u)
+	if err != nil || uid != uint32(os.Getuid()) {
+		_ = json.NewEncoder(conn).Encode(errResult(errors.New("cannot verify local operator")))
+		return
+	}
 	var req Request
 	if err := json.NewDecoder(io.LimitReader(conn, maxAdminRequest)).Decode(&req); err != nil {
 		_ = json.NewEncoder(conn).Encode(errResult(fmt.Errorf("bad_request")))

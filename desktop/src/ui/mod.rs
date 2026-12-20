@@ -132,18 +132,21 @@ fn open(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 window_min_size: Some(size(px(720.), px(520.))),
-                // The window draws its own top band, so the titlebar is
-                // transparent and the traffic lights sit inside the sidebar's
-                // drag strip. AppKit does not drag from a titlebar the app owns;
-                // the strip calls `start_window_move` instead.
+                #[cfg(target_os = "macos")]
                 app_owns_titlebar_drag: true,
                 // AppKit's own border does the resizing; GPUI implements
                 // `start_window_resize` only on Windows and X11.
                 is_resizable: true,
+                #[cfg(target_os = "macos")]
                 titlebar: Some(TitlebarOptions {
                     title: Some("Pairfob".into()),
                     appears_transparent: true,
                     traffic_light_position: Some(gpui::point(px(16.), px(12.))),
+                }),
+                #[cfg(not(target_os = "macos"))]
+                titlebar: Some(TitlebarOptions {
+                    title: Some("Pairfob".into()),
+                    ..Default::default()
                 }),
                 app_id: Some("com.pairfob.desktop".into()),
                 ..Default::default()

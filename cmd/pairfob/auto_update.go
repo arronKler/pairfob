@@ -68,9 +68,11 @@ func newAutoUpdater(engine *daemon.Engine, u *remoteUpdater, dir string, logger 
 		enabled: getenv("PAIRFOB_AUTO_UPDATE", "1") != "0",
 		now:     time.Now,
 		idle:    func(window time.Duration) bool { return engine.IdleSince() >= window },
-		fetch:   func(ctx context.Context) (string, error) { return fetchDownloadText(u.base+"/VERSION", 4096) },
-		audit:   logger.Event,
-		logf:    log.Printf,
+		fetch: func(ctx context.Context) (string, error) {
+			return fetchDownloadTextContext(ctx, u.base+"/VERSION", 4096)
+		},
+		audit: logger.Event,
+		logf:  log.Printf,
 	}
 }
 

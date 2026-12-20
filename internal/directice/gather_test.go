@@ -5,6 +5,8 @@ import (
 	"errors"
 	"testing"
 	"time"
+
+	"github.com/pion/webrtc/v4"
 )
 
 var testPace = answerPace{settle: 30 * time.Millisecond, local: 200 * time.Millisecond}
@@ -74,8 +76,33 @@ func TestAnswerStopsWithItsContext(t *testing.T) {
 	}
 }
 
+func TestAnswerFailsClosedWhenContextAlreadyCancelledEvenIfGathered(t *testing.T) {
+	gathered, reflexive := make(chan struct{}), make(chan struct{})
+	close(gathered)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := answerAfter(t, ctx, gathered, reflexive, func() bool { return true })
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+}
+
 func TestProductAnswerPaceStaysInsideTheOfferBudget(t *testing.T) {
 	if p2pAnswerPace.settle >= p2pAnswerPace.local || p2pAnswerPace.local >= 5*time.Second {
 		t.Fatalf("pace %+v must answer before pion's 5s STUN wait", p2pAnswerPace)
+	}
+}
+
+func TestEarlyGatherCandidateRecognizesSrflxAndRelay(t *testing.T) {
+	if isEarlyGatherCandidate(nil) {
+		t.Fatal("nil candidate should not trigger early settle")
+	}
+	if isEarlyGatherCandidate(&webrtc.ICECandidate{Typ: webrtc.ICECandidateTypeHost}) {
+		t.Fatal("host candidate should wait for local deadline")
+	}
+	for _, typ := range []webrtc.ICECandidateType{webrtc.ICECandidateTypeSrflx, webrtc.ICECandidateTypeRelay} {
+		if !isEarlyGatherCandidate(&webrtc.ICECandidate{Typ: typ}) {
+			t.Fatalf("%v candidate should trigger early settle", typ)
+		}
 	}
 }

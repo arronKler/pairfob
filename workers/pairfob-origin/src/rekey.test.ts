@@ -1,9 +1,12 @@
-import { describe, expect, test } from "bun:test";
+import { beforeEach, describe, expect, test } from "bun:test";
 import { sha256Hex } from "./crypto.ts";
+import { LIMITS, resetLimits } from "./limits.ts";
 import { handleRekey } from "./rekey.ts";
 import { FakeD1 } from "./testutil/fake-d1.ts";
 import { FakeRoomNamespace } from "./testutil/fake-ns.ts";
 import { makeRoom, testEnv } from "./testutil/make-room.ts";
+
+beforeEach(() => resetLimits());
 
 describe("rekey", () => {
   test("Room is authoritative and D1 stores no reconnect hash", async () => {
@@ -78,5 +81,31 @@ describe("rekey", () => {
     }), env);
     expect(res.status).toBe(400);
     expect(await res.json()).toEqual({ ok: false, error: { code: "bad_token" } });
+  });
+
+  test("per-IP rate limits rekey before touching D1 or DO", async () => {
+    const d1 = new FakeD1();
+    let d1Reads = 0;
+    const origPrepare = d1.prepare.bind(d1);
+    d1.prepare = (q: string) => {
+      d1Reads++;
+      return origPrepare(q);
+    };
+    const rooms = new FakeRoomNamespace((id) => makeRoom(id));
+    const env = testEnv({ d1, rooms });
+    const makeReq = () => new Request("https://pairfob.com/v2/rekey", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "CF-Connecting-IP": "198.51.100.77" },
+      body: JSON.stringify({ v: 2, daemon_id: "bad" }),
+    });
+
+    for (let i = 0; i < LIMITS.rekeyIP.n; i++) {
+      expect((await handleRekey(makeReq(), env, 1_000)).status).toBe(400);
+    }
+    const limited = await handleRekey(makeReq(), env, 1_000);
+    expect(limited.status).toBe(429);
+    expect(await limited.json()).toEqual({ ok: false, error: { code: "rate_limited" } });
+    expect(d1Reads).toBe(0);
+    expect(rooms.fetchLog).toEqual([]);
   });
 });

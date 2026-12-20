@@ -34,13 +34,6 @@ export interface MetaRow {
   created_at: number;
 }
 
-export interface BindRow {
-  route_id: string;
-  kind: string;
-  created_at: number;
-  pair_ref: string;
-}
-
 export interface StoreStats {
   sql: number;
   getAlarm: number;
@@ -76,11 +69,6 @@ export interface RoomStore {
   deleteAlarmRows(rows: AlarmRow[]): void;
   minAlarmAt(): number | null;
   dueAlarms(now: number): AlarmRow[];
-
-  upsertBind(row: BindRow): void;
-  deleteBind(routeId: string): void;
-  listBinds(): BindRow[];
-  deleteGhostBinds(liveRouteIds: Set<string>): void;
 }
 
 export interface RoomSocket {
@@ -116,4 +104,5 @@ export interface RoomDeps {
   metrics?: RoomMetrics;
   activity?: (now: number) => void;
   legacyHeartbeat?: (enabled: boolean) => void;
+  waitUntil?: (promise: Promise<unknown>) => void;
 }

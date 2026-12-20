@@ -7,6 +7,13 @@
 
 .create-sheet-body { display: flex; flex-direction: column; }
 
+@media (max-width: 899.98px) {
+  dialog.modal.create-sheet:where(:not(.popover, .desk-form)) {
+    margin-bottom: var(--kb, 0px);
+    max-height: calc(var(--vv-height, 100dvh) - var(--safe-top, 0px) - 24px);
+  }
+}
+
 /* A sticky footer sits inside the scroller's padding: drop the bottom padding
    so nothing scrolls into view beneath the pinned action. The footer carries
    the safe-area inset itself. The form may be one of the views the sheet swaps

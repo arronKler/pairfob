@@ -14,19 +14,32 @@ function cloneIceServer(server: RTCIceServer): RTCIceServer {
   return copy;
 }
 
+const ICE_URL_SCHEME_PATTERN = /^(?:stuns?|turns?):[^\s#]+$/i;
+
+function normalizeIceUrl(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed || /\s/.test(trimmed) || !ICE_URL_SCHEME_PATTERN.test(trimmed)) return null;
+  const colon = trimmed.indexOf(":");
+  const rest = trimmed.slice(colon + 1);
+  if (!rest || rest.startsWith("/") || rest.startsWith("?")) return null;
+  return trimmed;
+}
+
 function normalizeIceServer(entry: unknown): RTCIceServer | null {
   if (!entry || typeof entry !== "object" || Array.isArray(entry)) return null;
   const record = entry as Record<string, unknown>;
   let urls: string | string[];
   if (typeof record.urls === "string") {
-    const trimmed = record.urls.trim();
-    if (!trimmed) return null;
-    urls = trimmed;
+    const valid = normalizeIceUrl(record.urls);
+    if (!valid) return null;
+    urls = valid;
   } else if (Array.isArray(record.urls) && record.urls.length > 0) {
     const list: string[] = [];
     for (const item of record.urls) {
-      if (typeof item !== "string" || !item.trim()) return null;
-      list.push(item.trim());
+      const valid = normalizeIceUrl(item);
+      if (!valid) return null;
+      list.push(valid);
     }
     urls = list;
   } else {

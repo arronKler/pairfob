@@ -19,6 +19,7 @@ const maxHerdrTerminalFrameBytes = 4 << 20
 
 type herdrTerminal struct {
 	cmd       *exec.Cmd
+	cancel    context.CancelFunc
 	stdin     io.WriteCloser
 	events    chan TerminalEvent
 	done      chan struct{}
@@ -46,37 +47,41 @@ func (h *Herdr) OpenTerminal(ctx context.Context, open TerminalOpen) (TerminalCo
 	if err != nil {
 		return nil, err
 	}
-	args := make([]string, 0, 12)
+	args := make([]string, 0, 13)
 	if open.Session.Name != "" {
-		if !validSessionName.MatchString(open.Session.Name) {
-			return nil, invalidFault("terminal.open", "invalid session name")
+		if _, err := h.socketFor(open.Session); err != nil {
+			return nil, err
 		}
 		args = append(args, "--session", open.Session.Name)
 	}
-	args = append(args, "terminal", "session", "control", open.PaneID)
+	args = append(args, "terminal", "session", "control")
 	if open.Takeover {
 		args = append(args, "--takeover")
 	}
-	args = append(args, "--cols", strconv.Itoa(open.Cols), "--rows", strconv.Itoa(open.Rows))
+	args = append(args, "--cols", strconv.Itoa(open.Cols), "--rows", strconv.Itoa(open.Rows), "--", open.PaneID)
 
-	cmd := exec.Command(binary, args...)
+	procCtx, cancel := context.WithCancel(context.Background())
+	cmd := exec.CommandContext(procCtx, binary, args...)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
+		cancel()
 		return nil, terminalOpenFault(err.Error(), err)
 	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
+		cancel()
 		_ = stdin.Close()
 		return nil, terminalOpenFault(err.Error(), err)
 	}
 	stderr := &boundedText{remaining: 4096}
 	cmd.Stderr = stderr
 	if err := cmd.Start(); err != nil {
+		cancel()
 		_ = stdin.Close()
 		return nil, terminalOpenFault(err.Error(), err)
 	}
 	controller := &herdrTerminal{
-		cmd: cmd, stdin: stdin, events: make(chan TerminalEvent, 16), done: make(chan struct{}), stop: make(chan struct{}),
+		cmd: cmd, cancel: cancel, stdin: stdin, events: make(chan TerminalEvent, 16), done: make(chan struct{}), stop: make(chan struct{}),
 	}
 	first := make(chan TerminalEvent, 1)
 	go controller.read(stdout, first, stderr)
@@ -158,8 +163,8 @@ func (t *herdrTerminal) command(operation string, value any) error {
 	case err = <-written:
 	case <-timer.C:
 		_ = t.stdin.Close()
-		if t.cmd.Process != nil {
-			_ = t.cmd.Process.Kill()
+		if t.cancel != nil {
+			t.cancel()
 		}
 		err = errors.New("terminal command pipe timed out")
 	}
@@ -197,8 +202,8 @@ func (t *herdrTerminal) Close() error {
 		case <-timer.C:
 			closeStdin()
 		}
-		if t.cmd.Process != nil {
-			_ = t.cmd.Process.Kill()
+		if t.cancel != nil {
+			t.cancel()
 		}
 	})
 	return closeErr

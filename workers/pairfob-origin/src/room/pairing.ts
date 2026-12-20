@@ -108,8 +108,17 @@ async function handlePairOpenLocked(room: RoomCore, ws: RoomSocket, frame: Frame
       room.store.putSlot({ pair_ref: pairRef, pair_loc: loc, deadline });
       await schedule(room, "pair_ttl", pairRef, deadline);
     } catch {
-      if (existing) room.store.putSlot(existing);
-      else room.store.deleteSlot();
+      try {
+        await clearKindRef(room, "pair_ttl", pairRef);
+      } catch {
+        room.store.deleteAlarmsByKindRef("pair_ttl", pairRef);
+      }
+      if (room.daemon === ws) {
+        if (existing) room.store.putSlot(existing);
+        else room.store.deleteSlot();
+      } else if (room.store.loadSlot()?.pair_ref === pairRef) {
+        room.store.deleteSlot();
+      }
       sendErr(ws, "index_unavailable", "pairing slot commit failed", { pairRef });
       return;
     }
@@ -117,8 +126,12 @@ async function handlePairOpenLocked(room: RoomCore, ws: RoomSocket, frame: Frame
     if (ins === "ok") {
       if (room.daemon !== ws) {
         await idx.remove(loc, { daemon_id: room.daemonId, pair_ref: pairRef });
-        if (existing) room.store.putSlot(existing);
-        else room.store.deleteSlot();
+        if (room.store.loadSlot()?.pair_ref === pairRef) room.store.deleteSlot();
+        await clearKindRef(room, "pair_ttl", pairRef);
+        if (existing && existing.pair_ref !== pairRef) {
+          await clearKindRef(room, "pair_ttl", existing.pair_ref);
+          await idx.remove(existing.pair_loc, { daemon_id: room.daemonId, pair_ref: existing.pair_ref });
+        }
         return;
       }
       if (existing) {
@@ -129,8 +142,10 @@ async function handlePairOpenLocked(room: RoomCore, ws: RoomSocket, frame: Frame
           }
         }
         sendErr(ws, "pairing_replaced", "another computer opened pairing", { pairRef: existing.pair_ref });
+        await clearKindRef(room, "pair_ttl", existing.pair_ref);
         await idx.remove(existing.pair_loc, { daemon_id: room.daemonId, pair_ref: existing.pair_ref });
       }
+      if (room.daemon !== ws) return;
       sendJSON(ws, Typ.PAIR_OPEN, frame.routeId, {
         v: PROTOCOL,
         op: "CreatePairing",
@@ -139,6 +154,15 @@ async function handlePairOpenLocked(room: RoomCore, ws: RoomSocket, frame: Frame
         pair_loc: loc,
         ttl_s: Math.round(ttlMs / 1000),
       });
+      return;
+    }
+    await clearKindRef(room, "pair_ttl", pairRef);
+    if (room.daemon !== ws) {
+      if (room.store.loadSlot()?.pair_ref === pairRef) room.store.deleteSlot();
+      if (existing && existing.pair_ref !== pairRef) {
+        await clearKindRef(room, "pair_ttl", existing.pair_ref);
+        await idx.remove(existing.pair_loc, { daemon_id: room.daemonId, pair_ref: existing.pair_ref });
+      }
       return;
     }
     if (existing) room.store.putSlot(existing);
@@ -240,7 +264,6 @@ export async function handlePairAttach(room: RoomCore, ws: RoomSocket, frame: Fr
   att.pair_frames = 0;
   att.created_ms = now;
   room.writeAtt(ws, att);
-  room.store.upsertBind({ route_id: hex, kind: "pairing", created_at: now, pair_ref: pairRef });
   room.noteBind("pairing");
   await armPairFirst(room, hex, now);
 

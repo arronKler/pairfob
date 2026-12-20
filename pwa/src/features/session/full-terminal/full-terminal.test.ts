@@ -253,4 +253,12 @@ describe("complete-terminal chrome stays a distinct surface", () => {
   test("edge swipe-back does not steal an 80-column terminal pan", () => {
     expect(swipe).toContain('closest?.(".full-terminal-pan, [data-pad-drag]")');
   });
+
+  test("takeover uses async askConfirm with version/pane rechecks and respects composeLive focus", () => {
+    const openFn = fn("async function openBridge(", "async function suspendBridge(");
+    expect(openFn).not.toContain("window.confirm");
+    expect(openFn).toContain("confirmTerminalTakeover()");
+    expect(openFn).toContain("sessionMayTakeFocus() && !composeLive()");
+    expect(openFn).toContain("version !== bridgeVersion || bridgeId || !isFullTerminal() || liveSession() !== session || openPaneId() !== paneId || terminalDocumentHidden()");
+  });
 });

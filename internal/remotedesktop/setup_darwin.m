@@ -29,7 +29,7 @@ int pfDesktopSetup(const char *action,const char *selection) {
             BOOL zh = [NSLocale.preferredLanguages.firstObject hasPrefix:@"zh"];
             NSAlert *alert = [NSAlert new];
             alert.messageText = zh ? @"开启 Pairfob 无人值守远程桌面？" : @"Set up unattended Pairfob desktop access?";
-            alert.informativeText = zh ? @"所有已配对设备（包括以后配对的设备）都可以在这台 Mac 唤醒且已解锁时查看所选显示器和系统声音。允许控制后，它们还可以使用键盘和鼠标。以后连接无需在这台 Mac 上确认。运行 pairfob desktop disable 可随时撤销授权。" : @"Paired devices (including devices paired in the future) will be able to view this display and request system audio whenever this Mac is awake and unlocked. Control also allows keyboard and mouse input. Future connections will start without asking on this Mac. Turn it off with pairfob desktop disable.";
+            alert.informativeText = zh ? @"所有已配对设备（包括以后配对的设备）都可以在这台 Mac 唤醒且已解锁时查看所选显示器和系统声音。允许控制后，它们还可以使用键盘和鼠标，并读取或写入剪贴板。以后连接无需在这台 Mac 上确认。运行 pairfob desktop disable 可随时撤销授权。" : @"Paired devices (including devices paired in the future) will be able to view this display and request system audio whenever this Mac is awake and unlocked. Control also allows keyboard and mouse input, as well as reading and writing the clipboard. Future connections will start without asking on this Mac. Turn it off with pairfob desktop disable.";
             [alert addButtonWithTitle:(zh ? @"稍后设置" : @"Set Up Later")];
             if (offer || control) [alert addButtonWithTitle:(zh ? @"允许查看和控制" : @"Allow View & Control")];
             if (offer || !control) [alert addButtonWithTitle:(zh ? @"仅允许查看" : @"Allow View Only")];

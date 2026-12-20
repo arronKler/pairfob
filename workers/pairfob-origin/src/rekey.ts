@@ -2,14 +2,19 @@ import { DAEMON_ID_RE, PROTOCOL, RECONNECT_TOKEN_RE } from "./constants.ts";
 import { sha256Hex } from "./crypto.ts";
 import { getDaemon } from "./d1.ts";
 import type { Env } from "./env.ts";
-import { buildOf, errorJson, hasBrowserOrigin, jsonResponse, noStore, readJSON } from "./http.ts";
+import { buildOf, clientIP, errorJson, hasBrowserOrigin, jsonResponse, noStore, readJSON } from "./http.ts";
+import { allowRekeyIP } from "./limits.ts";
 import { observeError } from "./metrics.ts";
 
-export async function handleRekey(req: Request, env: Env): Promise<Response> {
+export async function handleRekey(req: Request, env: Env, now = Date.now()): Promise<Response> {
   const build = buildOf(env);
   const store = noStore();
   if (req.method !== "POST") return errorJson(build, 405, "bad_token", store);
   if (hasBrowserOrigin(req)) return errorJson(build, 403, "forbidden", store);
+  if (!allowRekeyIP(clientIP(req), now)) {
+    observeError(env, "rate_limited");
+    return errorJson(build, 429, "rate_limited", store);
+  }
 
   const body = await readJSON(req);
   const daemonId = typeof body?.daemon_id === "string" ? body.daemon_id : "";

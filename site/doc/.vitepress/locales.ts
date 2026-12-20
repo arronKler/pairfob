@@ -78,6 +78,7 @@ const enSidebar: DefaultTheme.Sidebar = [
     text: "More",
     items: [
       { text: "Troubleshooting", link: "/troubleshoot" },
+      { text: "Mac recovery", link: "/mac-recovery" },
       { text: "Environment", link: "/env" },
       { text: "Glossary", link: "/glossary" },
     ],
@@ -119,6 +120,7 @@ const zhSidebar: DefaultTheme.Sidebar = [
     text: "更多",
     items: [
       { text: "排查", link: "/zh/troubleshoot" },
+      { text: "Mac 恢复控制台", link: "/zh/mac-recovery" },
       { text: "环境变量", link: "/zh/env" },
       { text: "术语", link: "/zh/glossary" },
     ],

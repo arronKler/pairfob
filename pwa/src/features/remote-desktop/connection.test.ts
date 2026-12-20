@@ -289,7 +289,7 @@ for (const errCode of ["unknown_op", "unsupported"] as const) {
   });
 }
 
-test("clipboard helpers delegate to RPC and enforce control mode for writes", async () => {
+test("clipboard helpers delegate to RPC and enforce control mode for reads and writes", async () => {
   await open({
     clipboardRead: async () => "from-mac",
     clipboardWrite: async () => {},
@@ -298,7 +298,7 @@ test("clipboard helpers delegate to RPC and enforce control mode for writes", as
   await expect(connection.writeClipboard("to-mac")).resolves.toBeUndefined();
   connection.close();
 
-  // View-only connection rejects clipboardWrite with forbidden.
+  // View-only connection rejects both clipboardRead and clipboardWrite with forbidden.
   connection = new DesktopConnection({
     open: async () => ({ display: "display", sdp: "answer" }),
     close: async () => {},
@@ -308,7 +308,7 @@ test("clipboard helpers delegate to RPC and enforce control mode for writes", as
     clipboardWrite: async () => {},
   }, video, () => {});
   await connection.start(false, false, "balanced", () => {});
-  expect(await connection.readClipboard()).toBe("view-read");
+  await expect(connection.readClipboard()).rejects.toThrow("forbidden");
   await expect(connection.writeClipboard("blocked")).rejects.toThrow("forbidden");
 });
 
@@ -405,4 +405,72 @@ test("older daemon unknown_op/unsupported makes listSources return null and cach
   await expect(connection.setQuality({ quality: "motion" })).rejects.toMatchObject({ code: "unknown_op" });
   await expect(connection.setQuality({ quality: "detail" })).rejects.toMatchObject({ code: "unsupported" });
   expect(setQualityCalls).toBe(1);
+});
+
+test("video-only autoplay NotAllowedError falls back to muted playback without failing the stream", async () => {
+  let playCalls = 0;
+  video.play = async () => {
+    playCalls++;
+    if (playCalls === 1) throw new DOMException("autoplay blocked", "NotAllowedError");
+  };
+  const failures: Array<{ message: string; code?: string }> = [];
+  connection = new DesktopConnection({
+    open: async () => ({ display: "display", sdp: "answer" }),
+    close: async () => {},
+    input: async () => {},
+    ping: async () => {},
+  }, video, (message, code) => { failures.push({ message, code }); });
+  await expect(connection.start(true, false, "balanced", () => {})).resolves.toBeUndefined();
+  expect(playCalls).toBe(2);
+  expect(video.muted).toBe(true);
+  expect(failures).toEqual([]);
+
+  // Even if muted retry is also blocked by browser policy, video-only stream stays alive.
+  connection.close();
+  video.muted = false;
+  video.play = async () => { throw new DOMException("still blocked", "NotAllowedError"); };
+  connection = new DesktopConnection({
+    open: async () => ({ display: "display", sdp: "answer" }),
+    close: async () => {},
+    input: async () => {},
+    ping: async () => {},
+  }, video, (message, code) => { failures.push({ message, code }); });
+  await expect(connection.start(true, false, "balanced", () => {})).resolves.toBeUndefined();
+  expect(failures).toEqual([]);
+});
+
+test("disconnect grace waits for an in-flight DesktopRestart past 3.5s", async () => {
+  const answer = Promise.withResolvers<{ sdp: string }>();
+  const { failures } = await open({ restart: () => answer.promise });
+  peer.change("disconnected");
+  await Bun.sleep(3650);
+  expect(failures).toEqual([]);
+  answer.resolve({ sdp: "slow-restart-answer" });
+  await Bun.sleep(0);
+  peer.change("connected");
+  present(210);
+  expect(connection.send(down)).toBe(true);
+  expect(failures).toEqual([]);
+});
+
+test("discrete input burst overflow releases and pauses input without closing the connection", async () => {
+  const acks: Array<() => void> = [];
+  const sent: DesktopEvent[] = [];
+  const { failures } = await open({
+    input: event => {
+      sent.push(event);
+      return new Promise<void>(resolve => acks.push(resolve));
+    },
+  });
+  for (let i = 0; i < 36; i++) {
+    expect(connection.send({ kind: "keydown", code: "KeyA", modifiers: 0 })).toBe(true);
+  }
+  expect(connection.send({ kind: "keydown", code: "KeyB", modifiers: 0 })).toBe(false);
+  expect(failures).toEqual([]);
+  expect(connection.hasHealthyPlayback()).toBe(false);
+  while (acks.length) { acks.shift()!(); await Bun.sleep(0); }
+  expect(sent.at(-1)?.kind).toBe("release");
+  expect(failures).toEqual([]);
+  present(300);
+  expect(connection.send(down)).toBe(true);
 });

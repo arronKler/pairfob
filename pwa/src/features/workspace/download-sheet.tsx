@@ -11,7 +11,7 @@ import { connectionStore } from "../connection/connection-store";
 import { formatBytes } from "./format";
 import { ensureServiceWorkerControl, serviceWorkerDownloadSupported, startServiceWorkerDownload, type ServiceWorkerDownload } from "./download-pump";
 import { SHARE_MAX_BYTES, canOpenOnDevice, isShareCancel, openOnDevice, shareCandidate } from "./download-share";
-import { fileSystemAccessAvailable, isPickerCancel, pickFileSink, type DownloadSink } from "./download-writer";
+import { fileSystemAccessAvailable, isPickerCancel, nativeDownloadAvailable, openNativeFileSink, pickFileSink, type DownloadSink } from "./download-writer";
 import "./workspace-download.scss";
 
 type Phase = "opening" | "ready" | "saving" | "done" | "error";
@@ -161,7 +161,7 @@ export function DownloadPanel({ session, paneId, path, root, fallbackSize, modal
     // Holding the bytes is the whole price of "open or share", so nothing is
     // kept for a file too large to hand over, or for a browser that cannot
     // take one.
-    const keepForShare = shareCandidate() && info.size <= SHARE_MAX_BYTES;
+    const keepForShare = !nativeDownloadAvailable() && shareCandidate() && info.size <= SHARE_MAX_BYTES;
     const parts: Uint8Array<ArrayBuffer>[] = [];
     const finishDone = () => {
       let share: File | null = null;
@@ -194,6 +194,8 @@ export function DownloadPanel({ session, paneId, path, root, fallbackSize, modal
         throw new ProtocolError("conflict", "download chunk mismatch");
       }
       offset += chunk.length;
+      if (offset > info.size) throw new ProtocolError("conflict", "download size mismatch");
+      if (chunk.eof && offset !== info.size) throw new ProtocolError("conflict", "download size mismatch");
       if (keepForShare) parts.push(new Uint8Array(chunk.bytes));
       reportProgress(offset);
       return { bytes: chunk.bytes, eof: chunk.eof };
@@ -211,8 +213,11 @@ export function DownloadPanel({ session, paneId, path, root, fallbackSize, modal
             return;
           }
           // A WebView can expose the API and still refuse the picker. Fall
-          // through to the service-worker route instead of failing here.
+          // through to the native or service-worker route instead of failing here.
         }
+      }
+      if (!sink && nativeDownloadAvailable()) {
+        sink = await openNativeFileSink({ name, mime: info.mime, size: info.size });
       }
       if (sink) {
         if (!aliveRef.current || cancelRef.current) {
@@ -238,6 +243,7 @@ export function DownloadPanel({ session, paneId, path, root, fallbackSize, modal
         pumpRef.current = pump;
         await pump.promise;
         pumpRef.current = null;
+        if (offset !== info.size) throw new ProtocolError("conflict", "download size mismatch");
         finishDone();
         return;
       }

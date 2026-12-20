@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { bindDesktop, readDesktopObservation } from "./remote-desktop";
+import { MAX_DESKTOP_CLIPBOARD_BYTES, bindDesktop, readDesktopObservation } from "./remote-desktop";
 import type { SessionTransport } from "./session-transport";
 
 test("desktop input and cleanup stay on one direct epoch", async () => {
@@ -110,12 +110,15 @@ test("desktop restart and bidirectional clipboard RPCs match wire contracts and 
   expect(calls[3].params.text).toBe("paste to mac");
   expect(calls[3].params.operation_id).toMatch(/^op_[A-Za-z0-9_-]{16,128}$/);
 
-  await expect(desktop.clipboardWrite("x".repeat(256 * 1024 + 1))).rejects.toMatchObject({ code: "too_large" });
+  await desktop.clipboardWrite("a".repeat(MAX_DESKTOP_CLIPBOARD_BYTES));
+  await expect(desktop.clipboardWrite("x".repeat(MAX_DESKTOP_CLIPBOARD_BYTES + 1))).rejects.toMatchObject({ code: "too_large" });
+  // Heavy JSON escaping (140 KiB of quotes < 192 KiB raw, but ~280 KiB marshaled > MAX_PLAINTEXT) must fail with too_large.
+  await expect(desktop.clipboardWrite("\"".repeat(140 * 1024))).rejects.toMatchObject({ code: "too_large" });
 
   await desktop.input({ kind: "keydown", code: "ShiftLeft", modifiers: 1 });
   await desktop.input({ kind: "keyup", code: "ShiftLeft", modifiers: 0 });
-  expect(calls[4].params).toMatchObject({ event: { kind: "keydown", code: "ShiftLeft", modifiers: 1 } });
-  expect(calls[5].params).toMatchObject({ event: { kind: "keyup", code: "ShiftLeft", modifiers: 0 } });
+  expect(calls[5].params).toMatchObject({ event: { kind: "keydown", code: "ShiftLeft", modifiers: 1 } });
+  expect(calls[6].params).toMatchObject({ event: { kind: "keyup", code: "ShiftLeft", modifiers: 0 } });
 
   await desktop.close();
   await expect(desktop.restart("after-close")).rejects.toThrow("disconnected");

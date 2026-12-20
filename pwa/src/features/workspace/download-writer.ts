@@ -1,7 +1,12 @@
+import { nativeDownload, nativeDownloadAvailable } from "../../lib/native-download";
+
+export { nativeDownloadAvailable };
+
 /**
- * The sink a download writes into. Chromium's File System Access API is the
- * only web API that streams a chosen file straight to disk; browsers without
- * it use the service-worker download pump instead.
+ * The sink a download writes into. Chromium's File System Access API streams
+ * straight to disk, native mobile shells write chunks through
+ * `window.PairfobDownload`, and web browsers without File System Access use
+ * the service-worker download pump.
  */
 export type DownloadSink = {
   write(bytes: Uint8Array): Promise<void>;
@@ -38,6 +43,21 @@ export async function pickFileSink(name: string, picker?: SaveFilePicker): Promi
     write: (bytes) => writable.write(bytes),
     close: () => writable.close(),
     abort: () => writable.abort(),
+  };
+}
+
+/** Open a chunked native download sink via `window.PairfobDownload`. */
+export async function openNativeFileSink(meta: { name: string; mime: string; size: number }): Promise<DownloadSink> {
+  const bridge = nativeDownload();
+  if (!bridge) throw new Error("native download is unavailable");
+  const downloadId = await bridge.open(meta);
+  return {
+    write: (bytes) => bridge.write(downloadId, bytes),
+    close: async () => {
+      const result = await bridge.close(downloadId);
+      if (result.cancelled) throw new DOMException("取消下载", "AbortError");
+    },
+    abort: () => bridge.abort(downloadId),
   };
 }
 

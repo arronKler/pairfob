@@ -51,7 +51,7 @@ static void encoded(void *ctx, void *source, OSStatus status, VTEncodeInfoFlags 
         NSMutableData *out = [NSMutableData dataWithBytes:metadata length:sizeof(metadata)];
         uint8_t start[] = {0,0,0,1};
         CFArrayRef att = CMSampleBufferGetSampleAttachmentsArray(sample, false);
-        BOOL key = !att || !CFDictionaryContainsKey(CFArrayGetValueAtIndex(att,0), kCMSampleAttachmentKey_NotSync);
+        BOOL key = !att || CFArrayGetCount(att) == 0 || !CFDictionaryContainsKey(CFArrayGetValueAtIndex(att, 0), kCMSampleAttachmentKey_NotSync);
         if (key) {
             size_t count = 0;
             if (CMVideoFormatDescriptionGetH264ParameterSetAtIndex(fmt,0,NULL,NULL,&count,NULL)) return;
@@ -256,7 +256,8 @@ static SCStreamConfiguration *makeProbeConfig(SCStreamConfiguration *cfg) {
 
 // Shared capture configuration path for startup and hot reconfiguration.
 API_AVAILABLE(macos(13.0))
-static SCStreamConfiguration *prepareCaptureConfig(SCDisplay *d, NSString *quality, BOOL audio,
+static SCStreamConfiguration *prepareCaptureConfig(SCDisplay *d, NSString *quality, BOOL *ioAudio,
+                                                   BOOL allowAudioFallback,
                                                    BOOL needEncoder,
                                                    VTCompressionSessionRef *outEncoder,
                                                    PFEncoderContext **outCtx,
@@ -266,6 +267,15 @@ static SCStreamConfiguration *prepareCaptureConfig(SCDisplay *d, NSString *quali
     qualityParams(quality, &maxEdge, &fps, &bitrate);
     (void)bitrate;
     size_t w = CGDisplayPixelsWide(d.displayID), h = CGDisplayPixelsHigh(d.displayID);
+    CGDisplayModeRef mode = CGDisplayCopyDisplayMode(d.displayID);
+    if (mode) {
+        size_t pw = CGDisplayModeGetPixelWidth(mode), ph = CGDisplayModeGetPixelHeight(mode);
+        if (pw > 0 && ph > 0) {
+            w = pw;
+            h = ph;
+        }
+        CGDisplayModeRelease(mode);
+    }
     if (!w) w = (size_t)d.width;
     if (!h) h = (size_t)d.height;
     double scale = fmin(1.0, (double)maxEdge / MAX(w, h));
@@ -278,9 +288,15 @@ static SCStreamConfiguration *prepareCaptureConfig(SCDisplay *d, NSString *quali
     cfg.queueDepth = 3;
     cfg.showsCursor = YES;
     cfg.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange;
+    BOOL audio = ioAudio ? *ioAudio : NO;
     if (audio && !PFPrepareAudio()) {
-        if (outError) *outError = @"System audio encoder unavailable";
-        return nil;
+        if (allowAudioFallback) {
+            audio = NO;
+            if (ioAudio) *ioAudio = NO;
+        } else {
+            if (outError) *outError = @"System audio encoder unavailable";
+            return nil;
+        }
     }
     cfg.capturesAudio = audio;
     cfg.sampleRate = 48000;
@@ -301,7 +317,7 @@ void PFStartCapture(SCDisplay *d, NSString *quality, BOOL audio, void (^ready)(N
     VTCompressionSessionRef newEnc = NULL;
     PFEncoderContext *newCtx = NULL;
     int encW = 0, encH = 0;
-    SCStreamConfiguration *cfg = prepareCaptureConfig(d, quality, audio, YES, &newEnc, &newCtx, &encW, &encH, &errMsg);
+    SCStreamConfiguration *cfg = prepareCaptureConfig(d, quality, &audio, YES, YES, &newEnc, &newCtx, &encW, &encH, &errMsg);
     if (!cfg) {
         PFStop(errMsg ?: @"Capture initialization failed");
         return;
@@ -360,7 +376,8 @@ void PFReconfigureCapture(SCDisplay *d, NSString *quality, BOOL audio, void (^co
         VTCompressionSessionRef newEnc = NULL;
         PFEncoderContext *newCtx = NULL;
         int encW = 0, encH = 0;
-        SCStreamConfiguration *cfg = prepareCaptureConfig(targetDisplay, targetQuality, audio, needEncoder,
+        BOOL reqAudio = audio;
+        SCStreamConfiguration *cfg = prepareCaptureConfig(targetDisplay, targetQuality, &reqAudio, NO, needEncoder,
                                                           &newEnc, &newCtx, &encW, &encH, &errMsg);
         if (!cfg) {
             if (!audio && prevAudio) PFSetAudioEnabled(YES);

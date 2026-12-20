@@ -311,4 +311,25 @@ esac
       rmSync(f.dir, { recursive: true, force: true });
     }
   });
+
+  test("resolves PAIRFOB_INSTALL_PREFIX/pairfob when pairfob is not on PATH", () => {
+    const f = fixture();
+    try {
+      const customPrefix = join(f.dir, "custom-bin");
+      mkdirSync(customPrefix, { recursive: true });
+      const customBin = join(customPrefix, "pairfob");
+      writeFileSync(customBin, readFileSync(f.bin));
+      chmodSync(customBin, 0o755);
+      rmSync(f.bin);
+
+      const got = run(pairfobScript, ["stop"], {
+        ...testEnv(f),
+        PAIRFOB_INSTALL_PREFIX: customPrefix,
+      });
+      expect(got.exit).toBe(0);
+      expect(readFileSync(f.log, "utf8").trim()).toBe("service stop");
+    } finally {
+      rmSync(f.dir, { recursive: true, force: true });
+    }
+  });
 });

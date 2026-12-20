@@ -3,6 +3,7 @@
 //! the same events in the same order, so they never disagree.
 
 pub mod input;
+pub mod shortcuts;
 
 use std::sync::Arc;
 

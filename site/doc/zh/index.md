@@ -43,9 +43,9 @@ pageClass: pf-intro
     <p class="pf-vs-is">打开电脑上已经在跑的会话</p>
   </div>
   <div class="pf-vs-row">
-    <p class="pf-vs-not" data-not="不是">远程桌面 / VNC / 投屏</p>
+    <p class="pf-vs-not" data-not="不是">纯 VNC 投屏</p>
     <span class="pf-vs-arrow" aria-hidden="true">→</span>
-    <p class="pf-vs-is">只接会话，不搬整个桌面</p>
+    <p class="pf-vs-is">直接接管活着的会话；macOS 还支持按需开启的 P2P 远程桌面</p>
   </div>
   <div class="pf-vs-row">
     <p class="pf-vs-not" data-not="不是">把 agent 搬到云上</p>

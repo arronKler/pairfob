@@ -13,13 +13,18 @@ const HARDWARE_KEY_CODES = new Set([
   "KeyK", "KeyL", "KeyM", "KeyN", "KeyO", "KeyP", "KeyQ", "KeyR", "KeyS", "KeyT",
   "KeyU", "KeyV", "KeyW", "KeyX", "KeyY", "KeyZ",
   "Digit0", "Digit1", "Digit2", "Digit3", "Digit4", "Digit5", "Digit6", "Digit7", "Digit8", "Digit9",
-  "Equal", "Minus", "BracketRight", "BracketLeft", "Quote", "Semicolon", "Backslash",
+  "Equal", "Minus", "BracketRight", "BracketLeft", "Quote", "Semicolon", "Backslash", "IntlBackslash",
+  "IntlRo", "IntlYen",
   "Comma", "Slash", "Period", "Enter", "Tab", "Space", "Backquote", "Backspace", "Escape",
   "MetaRight", "MetaLeft", "ShiftLeft", "CapsLock", "AltLeft", "ControlLeft",
   "ShiftRight", "AltRight", "ControlRight",
+  "Numpad0", "Numpad1", "Numpad2", "Numpad3", "Numpad4", "Numpad5", "Numpad6", "Numpad7", "Numpad8", "Numpad9",
+  "NumpadDecimal", "NumpadMultiply", "NumpadAdd", "NumLock", "NumpadDivide", "NumpadEnter",
+  "NumpadSubtract", "NumpadEqual", "NumpadComma",
   "Home", "PageUp", "Delete", "End", "PageDown",
   "ArrowLeft", "ArrowRight", "ArrowDown", "ArrowUp",
   "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12",
+  "F13", "F14", "F15", "F16", "F17", "F18", "F19", "F20",
 ]);
 
 const MODIFIER_KEY_CODES = new Set([
@@ -43,8 +48,10 @@ export function attachScreenInput(
   trackpad: boolean,
   aim?: { show(point: ScreenPoint): void; hide(): void },
   initial: ScreenPoint = { x: 0.5, y: 0.5 },
-  zoomGestures?: DirectZoomCallbacks,
+  zoomOrIsZoomed?: DirectZoomCallbacks | (() => boolean),
 ) {
+  const zoomGestures = typeof zoomOrIsZoomed === "object" && zoomOrIsZoomed !== null ? zoomOrIsZoomed : undefined;
+  const isZoomed = typeof zoomOrIsZoomed === "function" ? zoomOrIsZoomed : undefined;
   const controller = new AbortController();
   const options = { signal: controller.signal };
   let cursor = initial;
@@ -159,7 +166,9 @@ export function attachScreenInput(
           }
           return;
         }
-        send({ kind: "scroll", ...cursor, dx: scroll(-dx / touches.size), dy: scroll(-dy / touches.size) });
+        if (!isZoomed?.()) {
+          send({ kind: "scroll", ...cursor, dx: scroll(-dx / touches.size), dy: scroll(-dy / touches.size) });
+        }
       }
       return;
     }

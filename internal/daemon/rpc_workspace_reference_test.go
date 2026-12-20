@@ -15,7 +15,7 @@ func TestWorkspaceResolveRPC(t *testing.T) {
 	}
 	t.Setenv("HOME", root)
 	_, client := runtimeRPCClient(t, fake)
-	for _, tc := range []struct{ input, path, kind string }{{"~/src/app.ts", "src/app.ts", "file"}, {root + "/src", "src", "directory"}, {root, "", "directory"}} {
+	for _, tc := range []struct{ input, path, kind string }{{"~", "", "directory"}, {"~/src/app.ts", "src/app.ts", "file"}, {root + "/src", "src", "directory"}, {root, "", "directory"}} {
 		raw, err := client.RPC("WorkspaceResolve", map[string]any{"pane_id": "w0:p1", "root": canonical, "path": tc.input})
 		if err != nil {
 			t.Fatal(err)

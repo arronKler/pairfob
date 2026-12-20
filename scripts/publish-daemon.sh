@@ -18,6 +18,7 @@ done
 . "$ROOT/scripts/ship-guard.sh"
 # Local dirty fixtures must never bypass release checks in a publisher.
 unset PAIRFOB_ALLOW_DIRTY
+pairfob_require_clean_tree "$ROOT"
 pairfob_require_release_dir "$SOURCE"
 . "$ROOT/scripts/macos-signing.sh"
 pairfob_verify_macos_release "$SOURCE"

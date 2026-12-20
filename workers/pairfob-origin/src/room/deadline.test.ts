@@ -40,7 +40,7 @@ describe("pending session deadline boundaries", () => {
       expect(phone.closed).toBe(true);
       expect(phone.closeReason).toBe("timeout");
       expect(h.core.countKinds().resume).toBe(0);
-      expect(h.store.listBinds()).toEqual([]);
+      expect(h.core.att(phone)?.route_id).toBe("");
       expect(h.store.listAlarms()).toEqual([]);
       expect(await h.store.getAlarm()).toBeNull();
     });

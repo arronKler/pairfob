@@ -100,10 +100,23 @@ run_check() {
   echo "verify: $label passed in $((SECONDS - start))s"
 }
 
+check_registry() {
+  local lockfile
+  for lockfile in "$ROOT/pwa/bun.lock" "$ROOT/mobile/bun.lock" "$ROOT/workers/pairfob-origin/bun.lock" "$ROOT/workers/pairfob-downloads/bun.lock" "$ROOT/site/doc/bun.lock"; do
+    [[ -f "$lockfile" ]] || continue
+    if grep -q 'bnpm\.byted\.org' "$lockfile"; then
+      echo "verify: internal package registry in $lockfile" >&2
+      return 1
+    fi
+  done
+}
+
 # The static checks read different inputs and write no shared files. Run them
 # together so the job costs the slowest check instead of their sum.
 run_static() {
   local pids=() labels=() status=0 i
+  run_check "Source size" bash "$ROOT/scripts/check-source-size.sh" & pids+=("$!"); labels+=("Source size")
+  run_check "Public registry" check_registry & pids+=("$!"); labels+=("Public registry")
   run_check "PWA QA" bun run test:qa & pids+=("$!"); labels+=("PWA QA")
   # One program covers both trees: the QA fixtures import most of `src`, and
   # checking that import graph twice wastes CPU without adding a file.
@@ -136,6 +149,7 @@ run_workers() {
   (cd "$ROOT/workers/pairfob-origin" && step "Worker harness" bun test --only-failures e2e) & pids+=("$!"); labels+=("Worker harness")
   (cd "$ROOT/workers/pairfob-origin" && step "Worker types" bun run typecheck) & pids+=("$!"); labels+=("Worker types")
   (cd "$ROOT/workers/pairfob-origin" && step "Worker integration" bun run e2e:wrangler) & pids+=("$!"); labels+=("Worker integration")
+  (cd "$ROOT/workers/pairfob-downloads" && step "Download Worker types" bun run typecheck) & pids+=("$!"); labels+=("Download Worker types")
   (cd "$ROOT/workers/pairfob-downloads" && step "Download Worker tests" bun test --only-failures src) & pids+=("$!"); labels+=("Download Worker tests")
   for i in "${!pids[@]}"; do
     if ! wait "${pids[$i]}"; then

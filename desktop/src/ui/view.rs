@@ -7,6 +7,7 @@ use gpui::{div, px, AnyElement, Context, MouseButton, MouseDownEvent, SharedStri
 #[cfg(feature = "perf-hud")]
 use gpui_fps::fps_monitor;
 
+use crate::app::shortcuts::hint;
 use crate::app::NoticeLevel;
 use crate::model::{SplitDirection, Tab};
 
@@ -328,7 +329,10 @@ impl PairfobWindow {
                     div()
                         .text_size(px(10.5))
                         .text_color(tone(chrome.line))
-                        .child("⌘D split · ⌘⇧M chat · ⌘F find · ⌘⇧F filter")
+                        .child(hint(
+                            "⌘D split · ⌘⇧M chat · ⌘F find · ⌘⇧F filter",
+                            "Ctrl+Shift+D split · Ctrl+Shift+M chat · Ctrl+Shift+F find · Ctrl+Alt+F filter",
+                        ))
                 }),
             )
             .into_any_element()

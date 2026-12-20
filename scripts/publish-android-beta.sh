@@ -215,7 +215,7 @@ if [[ "$LEGACY_ONLY" == "1" ]]; then
   mkdir -p "$RELAY_PUBLIC"
   cp "$STAGE/$file_name" "$RELAY_PUBLIC/$dest_name"
   write_manifest "$RELAY_PUBLIC/latest.json" "/dl/android/beta/$dest_name" "$staged_code" "$staged_name" "$staged_sha" "$staged_size" "$commit" "$dirty"
-  (cd "$RELAY" && bunx wrangler deploy)
+  (cd "$RELAY" && bunx wrangler deploy --keep-vars)
 
   live="$(curl -fsS --retry 6 --retry-delay 2 --retry-all-errors --max-time 20 "$RELAY_BASE/latest.json?published=$staged_code")"
   live_code="$(printf '%s' "$live" | python3 -c 'import json,sys; print(json.load(sys.stdin)["versionCode"])')"
@@ -481,7 +481,7 @@ if [[ "$LEGACY_RELAY" == "1" ]]; then
   mkdir -p "$RELAY_PUBLIC"
   cp "$APK" "$RELAY_PUBLIC/$file_name"
   write_manifest "$RELAY_PUBLIC/latest.json" "/dl/android/beta/$file_name" "$candidate_code" "$candidate_name" "$candidate_sha" "$candidate_size" "$commit" "$dirty"
-  (cd "$RELAY" && bunx wrangler deploy)
+  (cd "$RELAY" && bunx wrangler deploy --keep-vars)
 
   legacy="$(curl -fsS --retry 6 --retry-delay 2 --retry-all-errors --max-time 20 "$RELAY_BASE/latest.json?published=$candidate_code")"
   legacy_code="$(printf '%s' "$legacy" | python3 -c 'import json,sys; print(json.load(sys.stdin)["versionCode"])')"

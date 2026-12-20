@@ -17,5 +17,6 @@ final class PairfobBridgeViewController: CAPBridgeViewController {
         webView.backgroundColor = Self.background
         webView.scrollView.backgroundColor = Self.background
         PairfobNotify.shared.install(webView: webView, primary: true, viewController: self)
+        PairfobDownload.shared.install(webView: webView, viewController: self)
     }
 }

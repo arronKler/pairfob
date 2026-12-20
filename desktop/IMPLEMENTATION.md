@@ -1,8 +1,7 @@
 # Desktop landing: independent Herdr client, splits, and Pairfob chat
 
-This is the execution trail for the design in `design/desktop-sidebar/index.html`
-(local only). It records the predicate, the units, and the verification for each
-unit.
+This is the execution trail for the desktop client. It records the predicate,
+the units, and the verification for each unit.
 
 ## Definition of done
 
@@ -210,9 +209,11 @@ Diagnostics screenshot.
   capability-gated sections, so a pane row appears only when the welcome
   advertises the method. Pane actions return focus to the canvas and the chat
   switch never resizes the PTY.
-- 2026-10-30: desktop updates use the daemon's trust model (HTTPS manifest plus
-  SHA-256, no separate signature) and are user-confirmed. The updater replaces
-  only the desktop executable, never the daemon or `pairfob-chat`.
+- 2026-10-30: desktop updates verify `release.json.sig` (base64 Ed25519
+  signature over the exact `release.json` bytes) against the build's embedded
+  `PAIRFOB_RELEASE_PUBLIC_KEY_HEX` public key, failing closed when the key is
+  unset or the signature is invalid, and are user-confirmed. The updater
+  replaces only the desktop executable, never the daemon or `pairfob-chat`.
 - 2026-10-30: a release built on one OS may add its platform at an existing
   version; a new version must include every platform the live channel already
   carries, so publishing a partial build cannot strand another platform.
@@ -250,6 +251,7 @@ Diagnostics screenshot.
 - 2026-10-30: the desktop keeps its own log file and a Copy diagnostics block
   (build, socket, log tail, doctor). The log deliberately never carries a
   pairing code, offer URL, QR payload, key material or clipboard contents.
-- 2026-10-30: chat attachments are capped at 8 MiB and their mime is sniffed
-  from the bytes. A pasted image is named by the window, never by the
+- 2026-10-30: chat attachments are capped at 3 MiB raw (matching the 4 MiB
+  Base64 JSONL wire frame limit, checked at attach time) and their mime is
+  sniffed from the bytes. A pasted image is named by the window, never by the
   clipboard, so no path or title from another program reaches the agent.

@@ -84,4 +84,10 @@ describe("rail rows and headings under a mouse", () => {
     expect(shown).toMatch(/pointer-events:\s*auto/);
     expect(shown).not.toMatch(/width/);
   });
+
+  test("fine pointer preserves bottom safe-area on rail nav and uses theme token for in-board ground", () => {
+    expect(within(".rail-nav")).toContain("env(safe-area-inset-bottom, 0px)");
+    expect(within(".rail .card.in-board")).toContain("var(--in-board-ground)");
+    expect(within(".rail .card.in-board")).not.toContain("#141b26");
+  });
 });

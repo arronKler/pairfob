@@ -11,7 +11,7 @@ import { useComputers, useCredential } from "../../features/computers/hooks";
 import { unreachableHop } from "../../features/connection/connection-path";
 import { connectFailure, setRetryingUnreachable } from "../../features/connection/connection-store";
 import { useConnectFailure } from "../../features/connection/hooks";
-import { pointerFine } from "../../app/input-mode";
+import { usePointerFine } from "../../app/input-mode";
 import { MenuChoice, showActionSheet } from "../../shared/ui/overlay";
 import { Button, StatusDot, Swap } from "../../shared/ui/primitives";
 import { CommandLine } from "../../features/dashboard/components/herd-empty";
@@ -79,6 +79,7 @@ export function openUnreachableSheet(): void {
  */
 export function UnreachableBody({ retrying }: { retrying: boolean }) {
   const { name, relay } = unreachableHost();
+  const finePointer = usePointerFine();
   const [left, setLeft] = useState(AUTO_RETRY_S);
   // Count down while idle; the retry itself runs from an effect, never from a
   // state updater (which React may call twice).
@@ -96,7 +97,7 @@ export function UnreachableBody({ retrying }: { retrying: boolean }) {
   const steps = relay
     ? [
         // A computer has no cellular data to switch to; it has a cable or a phone to tether.
-        { title: t("unreach.network"), detail: t(pointerFine() ? "unreach.networkDetailDesk" : "unreach.networkDetail") },
+        { title: t("unreach.network"), detail: t(finePointer ? "unreach.networkDetailDesk" : "unreach.networkDetail") },
         { title: t("unreach.vpn"), detail: t("unreach.vpnDetail") },
       ]
     : [

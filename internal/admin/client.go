@@ -29,6 +29,10 @@ func CallWithTimeout(sock string, req Request, timeout time.Duration) (Response,
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(timeout))
 	if err := json.NewEncoder(conn).Encode(req); err != nil {
+		var resp Response
+		if json.NewDecoder(io.LimitReader(conn, 1<<20)).Decode(&resp) == nil && !resp.OK && resp.Error != "" {
+			return resp, errors.New(resp.Error)
+		}
 		return Response{}, err
 	}
 	var resp Response

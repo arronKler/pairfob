@@ -6,6 +6,7 @@ import {
   databaseNameFor,
   findDatabase,
   normalizeDomain,
+  normalizeIceServers,
   normalizeOrigin,
   parseArgs,
   parseD1CreateId,
@@ -139,6 +140,30 @@ describe("parseArgs", () => {
     expect(() => parseArgs(["--name"])).toThrow();
     expect(() => parseArgs(["--dry-run=1"])).toThrow();
   });
+
+  test("validates STUN-only --ice-servers and rejects TURN or credentials", () => {
+    const csv = parseArgs(["--ice-servers", "stun:stun.example.com:3478,stuns:stun.example.com:5349"]);
+    if ("help" in csv) throw new Error("expected options");
+    expect(csv.iceServers).toBe(JSON.stringify([
+      { urls: "stun:stun.example.com:3478" },
+      { urls: "stuns:stun.example.com:5349" },
+    ]));
+
+    const json = parseArgs(["--ice-servers", JSON.stringify([{ urls: "stun:a.example:3478" }])]);
+    if ("help" in json) throw new Error("expected options");
+    expect(json.iceServers).toBe(JSON.stringify([{ urls: "stun:a.example:3478" }]));
+
+    for (const bad of [
+      "",
+      "turn:turn.example.com:3478",
+      "http://stun.example.com",
+      "stun:bad host:3478",
+      JSON.stringify([{ urls: "turn:turn.example.com:3478", username: "u", credential: "p" }]),
+      JSON.stringify([{ urls: "stun:stun.example.com:3478", username: "u" }]),
+    ]) {
+      expect(() => normalizeIceServers(bad)).toThrow();
+    }
+  });
 });
 
 describe("buildWranglerConfig", () => {
@@ -175,7 +200,21 @@ describe("buildWranglerConfig", () => {
       run_worker_first: true,
     });
     expect(config.vars.P2P_OPEN).toBe("1");
+    expect(config.vars.LEGACY_DAEMON_HEARTBEAT).toBe("1");
     expect(config.vars.BUILD).toBe("selfhost-2026-11-12");
+    expect(config.vars.ICE_SERVERS).toBeUndefined();
+
+    const withStun = buildWranglerConfig({
+      name: "my-relay",
+      databaseId: PLACEHOLDER_DATABASE_ID,
+      databaseName: "my-relay-db",
+      main: "/main.ts",
+      migrationsDir: "/migrations",
+      assetsDir: "/public",
+      iceServers: JSON.stringify([{ urls: "stun:stun.example.com:3478" }]),
+      build: "build",
+    });
+    expect(withStun.vars.ICE_SERVERS).toBe(JSON.stringify([{ urls: "stun:stun.example.com:3478" }]));
   });
 
   test("uses a custom domain with workers.dev off", () => {

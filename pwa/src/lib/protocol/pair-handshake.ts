@@ -78,55 +78,57 @@ export async function pairOverWS(
       throw new ProtocolError("invalid_pair_ref", "v2 PAIR_ATTACH 必须带 pair_ref");
     }
     socket = await openWS(relayWS, muxSubprotocol(protocol), options.signal);
-    send(socket.ws, jsonFrame(Typ.HELLO_CLIENT, Z16, helloClientBody(protocol)));
-    send(socket.ws, jsonFrame(Typ.PAIR_ATTACH, Z16, pairAttachBody(protocol, normalized.input.pair_ref)));
-    const attached = await socket.next(8_000);
-    if (attached.typ === Typ.ERROR) {
-      const error = envelopeError(attached);
-      if (error.code === "unpaired") throw new ProtocolError("unpaired", "配对码过期或已用过，请抄电脑 pairfob 打印的当前码");
-      throw error;
-    }
-    if (attached.typ !== Typ.PAIR_ATTACHED) throw new ProtocolError("bad_message", `预期 PAIR_ATTACHED，实际 ${attached.typ}`);
-    attachedReceived = true;
-    const detail = parseJSON(attached);
-    const routeId = attached.routeId;
-    let heartbeatCounter = 0n;
-    pairHeartbeat = globalThis.setInterval(() => {
-      try {
-        send(socket!.ws, { version: 1, typ: Typ.PING, flags: 0, routeId, payload: heartbeatPayload(++heartbeatCounter) });
-      } catch {
-        // The main receive path reports the closed socket with its exact cause.
-      }
-    }, HEARTBEAT_MS);
-    const daemonId = typeof detail.daemon_id === "string" ? detail.daemon_id : "";
-    const pairRef = normalized.input.pair_ref || (typeof detail.pair_ref === "string" ? detail.pair_ref.toLowerCase() : "");
-    if (!validDaemonId(daemonId) || !/^[0-9a-f]{32}$/.test(pairRef)) throw new ProtocolError("bad_message", "PAIR_ATTACHED 的 daemon_id 或 pair_ref 非法");
-    if (options.expectedDaemonId && options.expectedDaemonId !== daemonId) throw new ProtocolError("fp_mismatch", "二维码指向的 daemon 与 relay 返回值不一致");
-    const record = await deriveRecord(normalized.code, daemonId, pairRef);
-    const prover = new Prover(record, idProver(pairRef), daemonId);
-    const shareP = prover.start();
-    send(socket.ws, jsonFrame(Typ.FWD, routeId, { v: 1, op: "SpakeShareP", share: b64url(shareP) }));
-    const shareVMessage = await receivePairOp(socket, routeId, "SpakeShareV", 20_000);
-    const shareV = parseExactB64(shareVMessage.share, 65, "shareV");
-    const keys = prover.finish(shareV);
-    if (!sameBytes(keys.confirmV, parseExactB64(shareVMessage.confirm_v, 32, "confirm_v"))) {
-      throw new ProtocolError("bad_pair_code", "安全校验失败：配对码错误");
-    }
-
-    const pairKeys = pairingKeys(keys.kShared);
-    const c2s = new Direction(pairKeys.c2s, DIR_C);
-    const s2c = new Direction(pairKeys.s2c, DIR_S);
-    // The frozen ConfirmPairing.sas field remains a machine-checked tag. It is
-    // intentionally not exposed as an extra human comparison step.
-    const localConfirmTag = sas(keys.kShared);
-    send(socket.ws, jsonFrame(Typ.FWD, routeId, { v: 1, op: "SpakeConfirmP", confirm_p: b64url(keys.confirmP) }));
-    options.onAwaitApproval?.();
     if (options.signal?.aborted) throw pairingCancelled();
-
-    const onAbort = () => socket!.ws.close(1000, "pairing cancelled");
+    const onAbort = () => socket?.ws.close(1000, "pairing cancelled");
     options.signal?.addEventListener("abort", onAbort, { once: true });
-    let confirmFrame: Frame | null = null;
     try {
+      send(socket.ws, jsonFrame(Typ.HELLO_CLIENT, Z16, helloClientBody(protocol)));
+      send(socket.ws, jsonFrame(Typ.PAIR_ATTACH, Z16, pairAttachBody(protocol, normalized.input.pair_ref)));
+      const attached = await socket.next(8_000);
+      if (attached.typ === Typ.ERROR) {
+        const error = envelopeError(attached);
+        if (error.code === "unpaired") throw new ProtocolError("unpaired", "配对码过期或已用过，请抄电脑 pairfob 打印的当前码");
+        throw error;
+      }
+      if (attached.typ !== Typ.PAIR_ATTACHED) throw new ProtocolError("bad_message", `预期 PAIR_ATTACHED，实际 ${attached.typ}`);
+      attachedReceived = true;
+      const detail = parseJSON(attached);
+      const routeId = attached.routeId;
+      let heartbeatCounter = 0n;
+      pairHeartbeat = globalThis.setInterval(() => {
+        try {
+          send(socket!.ws, { version: 1, typ: Typ.PING, flags: 0, routeId, payload: heartbeatPayload(++heartbeatCounter) });
+        } catch {
+          // The main receive path reports the closed socket with its exact cause.
+        }
+      }, HEARTBEAT_MS);
+      const daemonId = typeof detail.daemon_id === "string" ? detail.daemon_id : "";
+      const pairRef = normalized.input.pair_ref || (typeof detail.pair_ref === "string" ? detail.pair_ref.toLowerCase() : "");
+      if (!validDaemonId(daemonId) || !/^[0-9a-f]{32}$/.test(pairRef)) throw new ProtocolError("bad_message", "PAIR_ATTACHED 的 daemon_id 或 pair_ref 非法");
+      if (options.expectedDaemonId && options.expectedDaemonId !== daemonId) throw new ProtocolError("fp_mismatch", "二维码指向的 daemon 与 relay 返回值不一致");
+      const record = await deriveRecord(normalized.code, daemonId, pairRef);
+      if (options.signal?.aborted) throw pairingCancelled();
+      const prover = new Prover(record, idProver(pairRef), daemonId);
+      const shareP = prover.start();
+      send(socket.ws, jsonFrame(Typ.FWD, routeId, { v: 1, op: "SpakeShareP", share: b64url(shareP) }));
+      const shareVMessage = await receivePairOp(socket, routeId, "SpakeShareV", 20_000);
+      const shareV = parseExactB64(shareVMessage.share, 65, "shareV");
+      const keys = prover.finish(shareV);
+      if (!sameBytes(keys.confirmV, parseExactB64(shareVMessage.confirm_v, 32, "confirm_v"))) {
+        throw new ProtocolError("bad_pair_code", "安全校验失败：配对码错误");
+      }
+
+      const pairKeys = pairingKeys(keys.kShared);
+      const c2s = new Direction(pairKeys.c2s, DIR_C);
+      const s2c = new Direction(pairKeys.s2c, DIR_S);
+      // The frozen ConfirmPairing.sas field remains a machine-checked tag. It is
+      // intentionally not exposed as an extra human comparison step.
+      const localConfirmTag = sas(keys.kShared);
+      send(socket.ws, jsonFrame(Typ.FWD, routeId, { v: 1, op: "SpakeConfirmP", confirm_p: b64url(keys.confirmP) }));
+      options.onAwaitApproval?.();
+      if (options.signal?.aborted) throw pairingCancelled();
+
+      let confirmFrame: Frame | null = null;
       const deadline = Date.now() + 180_000;
       while (!confirmFrame && Date.now() < deadline) {
         if (options.signal?.aborted) throw pairingCancelled();
@@ -148,39 +150,39 @@ export async function pairOverWS(
           confirmFrame = frame;
         } else throw new ProtocolError("bad_frame", `等待确认时收到意外控制帧 ${frame.typ}`);
       }
+      if (!confirmFrame) throw new ProtocolError("timeout", "等待电脑确认超时");
+      let confirm: any;
+      try {
+        confirm = JSON.parse(decodeUTF8(s2c.open(routeId, confirmFrame.payload)));
+      } catch {
+        throw new ProtocolError("bad_message", "ConfirmPairing 解密失败");
+      }
+      if (confirm?.op !== "ConfirmPairing" || typeof confirm?.id !== "string" || !confirm.params) throw new ProtocolError("bad_message", "ConfirmPairing 格式错误");
+      const params = confirm.params;
+      if (!confirmationTagMatches(localConfirmTag, params.sas)) throw new ProtocolError("bad_message", "配对确认校验失败");
+      if (params.daemon_id !== daemonId) throw new ProtocolError("bad_message", "daemon_id 在握手中发生变化");
+      const daemonPk = parseExactB64(params.daemon_pk, 32, "daemon_pk");
+      const psk = parseExactB64(params.device_psk, 32, "device_psk");
+      const fp = fingerprint16(daemonPk);
+      if (params.fp !== fp) throw new ProtocolError("fp_mismatch", "daemon 公钥指纹校验失败");
+      if (options.expectedFingerprint && options.expectedFingerprint !== fp) throw new ProtocolError("fp_mismatch", "daemon 公钥与二维码指纹不一致");
+      if (!validDeviceId(params.device_id)) throw new ProtocolError("bad_message", "ConfirmPairing device_id 非法");
+      if (params.relay_origin && params.relay_origin !== origin) throw new ProtocolError("bad_relay", "daemon 返回的 relay origin 与当前站点不一致");
+      const ack = c2s.seal(routeId, new TextEncoder().encode(JSON.stringify({ v: 1, id: confirm.id, ok: true, result: { label } })));
+      send(socket.ws, { version: 1, typ: Typ.FWD, flags: 0, routeId, payload: ack });
+      return {
+        deviceId: params.device_id,
+        psk,
+        daemonPk,
+        daemonId,
+        fp,
+        relayOrigin: origin,
+        label,
+        createdAt: Math.floor(Date.now() / 1000),
+      };
     } finally {
       options.signal?.removeEventListener("abort", onAbort);
     }
-    if (!confirmFrame) throw new ProtocolError("timeout", "等待电脑确认超时");
-    let confirm: any;
-    try {
-      confirm = JSON.parse(decodeUTF8(s2c.open(routeId, confirmFrame.payload)));
-    } catch {
-      throw new ProtocolError("bad_message", "ConfirmPairing 解密失败");
-    }
-    if (confirm?.op !== "ConfirmPairing" || typeof confirm?.id !== "string" || !confirm.params) throw new ProtocolError("bad_message", "ConfirmPairing 格式错误");
-    const params = confirm.params;
-    if (!confirmationTagMatches(localConfirmTag, params.sas)) throw new ProtocolError("bad_message", "配对确认校验失败");
-    if (params.daemon_id !== daemonId) throw new ProtocolError("bad_message", "daemon_id 在握手中发生变化");
-    const daemonPk = parseExactB64(params.daemon_pk, 32, "daemon_pk");
-    const psk = parseExactB64(params.device_psk, 32, "device_psk");
-    const fp = fingerprint16(daemonPk);
-    if (params.fp !== fp) throw new ProtocolError("fp_mismatch", "daemon 公钥指纹校验失败");
-    if (options.expectedFingerprint && options.expectedFingerprint !== fp) throw new ProtocolError("fp_mismatch", "daemon 公钥与二维码指纹不一致");
-    if (!validDeviceId(params.device_id)) throw new ProtocolError("bad_message", "ConfirmPairing device_id 非法");
-    if (params.relay_origin && params.relay_origin !== origin) throw new ProtocolError("bad_relay", "daemon 返回的 relay origin 与当前站点不一致");
-    const ack = c2s.seal(routeId, new TextEncoder().encode(JSON.stringify({ v: 1, id: confirm.id, ok: true, result: { label } })));
-    send(socket.ws, { version: 1, typ: Typ.FWD, flags: 0, routeId, payload: ack });
-    return {
-      deviceId: params.device_id,
-      psk,
-      daemonPk,
-      daemonId,
-      fp,
-      relayOrigin: origin,
-      label,
-      createdAt: Math.floor(Date.now() / 1000),
-    };
   } catch (error) {
     if (options.signal?.aborted) throw pairingCancelled();
     if (!attachedReceived && protocol === 2 && pairingWsUsesTicket(relayWS)) {

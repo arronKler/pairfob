@@ -184,4 +184,30 @@ func TestValidateOfferRelayPolicy(t *testing.T) {
 	if err := validateOffer(req); err != nil {
 		t.Fatalf("expected relay offer to be accepted when opt-in TURN is configured, got %v", err)
 	}
+
+	// Mixed offer (host + relay) when TURN is disabled strips relay instead of rejecting.
+	mixedSDP := strings.Join([]string{
+		"v=0",
+		"o=- 1 2 IN IP4 127.0.0.1",
+		"s=-",
+		"t=0 0",
+		"m=video 9 UDP/TLS/RTP/SAVPF 96",
+		"c=IN IP4 0.0.0.0",
+		"a=recvonly",
+		"a=candidate:1 1 udp 2122260223 127.0.0.1 50000 typ host",
+		"a=candidate:2 1 udp 16777215 192.0.2.1 50001 typ relay raddr 127.0.0.1 rport 50000",
+		"",
+	}, "\r\n")
+	t.Setenv("PAIRFOB_TURN_URL", "")
+	sanitized, err := sanitizeOffer(Request{SDP: mixedSDP})
+	if err != nil {
+		t.Fatalf("expected mixed host+relay offer to strip relay, got %v", err)
+	}
+	if strings.Contains(sanitized, "typ relay") || !strings.Contains(sanitized, "typ host") {
+		t.Fatalf("expected relay stripped and host preserved, got:\n%s", sanitized)
+	}
+	// Mixed offer with sendrecv must still be rejected.
+	if _, err := sanitizeOffer(Request{SDP: strings.ReplaceAll(mixedSDP, "a=recvonly", "a=sendrecv")}); err == nil {
+		t.Fatal("expected sendrecv mixed offer to be rejected")
+	}
 }

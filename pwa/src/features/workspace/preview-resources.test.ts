@@ -128,3 +128,16 @@ test('only absence moves on to another place; other failures answer at once', as
   expect(tried).toEqual(['assets/app.js']);
   resources.close();
 });
+
+test('previewPacker tolerates malformed URLs in CSS and ES modules', async () => {
+  const { previewPacker } = await import('./preview-packer');
+  const packer = previewPacker(async () => ({ bytes: new Uint8Array(), mime: 'text/plain' }), () => {});
+  const from = 'https://preview.pairfob.invalid/index.html';
+  expect(packer.localURL('http://[::1', from)).toBeNull();
+  expect(await packer.asset('http://[::1', from)).toBe('http://[::1');
+  const css = await packer.css('@import "http://[::1"; body { background: url("http://[::1"); }', from);
+  expect(css).toContain('@import "http://[::1"');
+  expect(css).toContain('url("http://[::1")');
+  const mod = await packer.moduleText('import "http://[::1";', from);
+  expect(mod).toBe('import "http://[::1";');
+});

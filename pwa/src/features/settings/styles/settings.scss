@@ -28,9 +28,9 @@
    A sticky offset is measured inside the scroller's padding, so reaching the
    column's top edge takes the same 22px back. */
 .main-settings .topbar {
-  top: -22px;
-  margin-top: -22px;
-  padding-top: 22px;
+  top: calc(-22px - var(--safe-top, 0px));
+  margin-top: calc(-22px - var(--safe-top, 0px));
+  padding-top: calc(22px + var(--safe-top, 0px));
 }
 
 /* Rows fade out under the bar instead of being cut by its edge. */

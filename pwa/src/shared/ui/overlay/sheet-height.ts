@@ -3,12 +3,27 @@ import { MOTION_MS, MOTION_SPRING, motionMs } from "../dom/motion";
 
 /** The sheet card's last laid-out height, kept current while any view of it is shown. */
 const heights = new WeakMap<Element, number>();
-const watched = new WeakSet<Element>();
+const watchers = new WeakMap<Element, { observer: ResizeObserver; count: number }>();
 
-function watch(card: HTMLElement): void {
-  if (watched.has(card) || typeof ResizeObserver === "undefined") return;
-  watched.add(card);
-  new ResizeObserver(() => heights.set(card, card.getBoundingClientRect().height)).observe(card);
+function watch(card: HTMLElement): () => void {
+  if (typeof ResizeObserver === "undefined") return () => undefined;
+  let entry = watchers.get(card);
+  if (!entry) {
+    const observer = new ResizeObserver(() => heights.set(card, card.getBoundingClientRect().height));
+    observer.observe(card);
+    entry = { observer, count: 0 };
+    watchers.set(card, entry);
+  }
+  entry.count += 1;
+  return () => {
+    const current = watchers.get(card);
+    if (!current) return;
+    current.count -= 1;
+    if (current.count <= 0) {
+      current.observer.disconnect();
+      watchers.delete(card);
+    }
+  };
 }
 
 /**
@@ -27,10 +42,12 @@ export function useSheetHeight(inside: RefObject<HTMLElement | null>): void {
     const before = heights.get(card);
     const after = card.getBoundingClientRect().height;
     heights.set(card, after);
-    watch(card);
+    const unwatch = watch(card);
     const duration = motionMs(MOTION_MS.panel);
-    if (before === undefined || Math.abs(before - after) < 2 || !duration || typeof card.animate !== "function") return;
-    const animation = card.animate([{ height: `${before}px` }, { height: `${after}px` }], { duration, easing: MOTION_SPRING });
-    void animation.finished?.catch(() => undefined);
+    if (before !== undefined && Math.abs(before - after) >= 2 && duration && typeof card.animate === "function") {
+      const animation = card.animate([{ height: `${before}px` }, { height: `${after}px` }], { duration, easing: MOTION_SPRING });
+      void animation.finished?.catch(() => undefined);
+    }
+    return unwatch;
   }, [inside]);
 }

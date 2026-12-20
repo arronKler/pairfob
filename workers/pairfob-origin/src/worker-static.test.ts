@@ -189,6 +189,10 @@ test("the service-worker download route never falls through to the app shell", a
   const env = testEnv({ assets: assets({ "/index.html": "<html>shell</html>" }) });
   const res = await handleFetch(new Request(`https://pairfob.com/__pairfob_download__/${"a".repeat(32)}`), env);
   expect(res.status).toBe(404);
+  expect(res.headers.get("X-Content-Type-Options")).toBe("nosniff");
+  expect(res.headers.get("X-Frame-Options")).toBe("DENY");
+  expect(res.headers.get("X-Pairfob-Build")).toBe("test");
+  expect(res.headers.get("Content-Security-Policy")).toContain("frame-ancestors 'none'");
   expect(await res.text()).not.toContain("shell");
 });
 

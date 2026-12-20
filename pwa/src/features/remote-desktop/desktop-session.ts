@@ -88,6 +88,8 @@ export function useDesktopSession({
   const effectiveMode: DesktopMode = canControl ? mode : "view";
   const effectiveAudio = canAudio && audioEnabled;
 
+  const zoomRef = useRef(zoom);
+  zoomRef.current = zoom;
   const latestRef = useRef({ canStart, effectiveMode, quality, effectiveAudio, phase });
   latestRef.current = { canStart, effectiveMode, quality, effectiveAudio, phase };
 
@@ -455,7 +457,7 @@ export function useDesktopSession({
 
     const useTrackpad = surface.touchUi && prefs.touchMode === "trackpad";
     const aim = useTrackpad && ringRef.current ? trackpadAim(video, ringRef.current) : undefined;
-    const zoomHooks = !useTrackpad ? directZoomRef?.current : undefined;
+    const zoomHooks = !useTrackpad ? directZoomRef?.current : () => zoomRef.current > 1;
     const handler = attachScreenInput(video, sendEvent, useTrackpad, aim, cursorRef.current, zoomHooks);
     inputRef.current = handler;
     return () => {
@@ -495,6 +497,7 @@ export function useDesktopSession({
     if (nextMode === "control" && !canControl) return;
     if (nextMode === effectiveMode) return;
     setActivePopover(null);
+    if (nextMode === "view") setImeOpen(false);
     if (phase === "live" && streamGrantedControlRef.current) {
       releaseDragLock();
       connRef.current?.send({ kind: "release" });
@@ -548,6 +551,7 @@ export function useDesktopSession({
   const readMacClipboard = useCallback(async (): Promise<string> => {
     const conn = connRef.current;
     if (!conn) throw new ProtocolError("disconnected");
+    if (latestRef.current.effectiveMode !== "control") throw new ProtocolError("forbidden");
     return conn.readClipboard();
   }, []);
 

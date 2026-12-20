@@ -13,6 +13,7 @@ import type { LiveSession } from "../../lib/protocol/session-types";
 import { attachLiveSession, setComputers, setCredential } from "../computers/catalog-store";
 import { setNetworkMode, setPhase, setSessionTransport } from "../connection/connection-store";
 import { applyCapabilities } from "../operations/capabilities-store";
+import { DesktopClipboardPopover } from "./desktop-clipboard-popover";
 import { DESKTOP_PREFS_KEY, setDefaultAudio, setDefaultMode, setDefaultQuality, setTouchMode } from "./desktop-prefs";
 import { setDesktopLive } from "./desktop-status";
 import { DesktopScreen } from "./desktop-surface";
@@ -177,7 +178,7 @@ afterEach(() => {
   localStorage.removeItem(DESKTOP_PREFS_KEY);
 });
 
-test("desktop mouse clipboard sync copies from Mac, pastes to Mac in control mode, and hides paste in view mode", async () => {
+test("desktop mouse clipboard sync copies from Mac, pastes to Mac in control mode, and hides clipboard in view mode", async () => {
   let localClipboard = "local text";
   Object.defineProperty(navigator, "clipboard", {
     configurable: true,
@@ -212,14 +213,29 @@ test("desktop mouse clipboard sync copies from Mac, pastes to Mac in control mod
   expect(ctrl.writtenToMac).toEqual(["pasted from laptop"]);
   expect(appRoot().querySelector(".rd-clip-status")?.textContent).toBe(t("desktop.clipSentToMac"));
 
-  // Switch to View mode -> Paste to Mac disappears while Copy from Mac stays available.
+  // Switch to View mode -> clipboard button disappears and DesktopClipboardPopover blocks both read & write.
   const viewOption = [...appRoot().querySelectorAll<HTMLButtonElement>('.rd-mode-seg [role="radio"]')].find(
     b => b.textContent === t("desktop.modeViewShort"),
   )!;
   await act(async () => { viewOption.click(); await Promise.resolve(); });
-  act(() => { appRoot().querySelector<HTMLButtonElement>(`button[aria-label="${t("desktop.clipboard")}"]`)!.click(); });
-  expect(appRoot().textContent).toContain(t("desktop.clipFromMac"));
+  expect(appRoot().querySelector(`button[aria-label="${t("desktop.clipboard")}"]`)).toBeNull();
+
+  act(() => { unmountReact(); });
+  let viewReadCalls = 0;
+  act(() => {
+    renderReact(
+      <DesktopClipboardPopover
+        controlActive={false}
+        onClose={() => {}}
+        onReadClipboard={async () => { viewReadCalls++; return "nope"; }}
+        onWriteClipboard={async () => {}}
+      />,
+    );
+  });
+  expect(appRoot().textContent).not.toContain(t("desktop.clipFromMac"));
   expect(appRoot().textContent).not.toContain(t("desktop.clipToMac"));
+  expect(appRoot().textContent).toContain(t("desktop.clipForbidden"));
+  expect(viewReadCalls).toBe(0);
 });
 
 test("phone touch clipboard handles denied Clipboard API fallbacks without auto-focus and stays live on unknown_op", async () => {

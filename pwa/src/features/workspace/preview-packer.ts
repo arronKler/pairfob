@@ -11,8 +11,12 @@ export const encoded = (text: string, mime: string) => dataURL({ bytes: encoder.
 
 /** The workspace path a virtual preview URL names, for telling the reader what did not load. */
 export function missingPath(url: string): string {
-  const path = new URL(url).pathname.slice(1);
-  try { return decodeURIComponent(path); } catch { return path; }
+  try {
+    const path = new URL(url).pathname.slice(1);
+    try { return decodeURIComponent(path); } catch { return path; }
+  } catch {
+    return url;
+  }
 }
 
 /**
@@ -28,16 +32,19 @@ export function previewPacker(read: PreviewRead, noteMissing: NoteMissing) {
   const attempt = async (url: string): Promise<PreviewResource | null> => {
     try { return await read(url); } catch (error) { noteMissing(missingPath(url), messageOf(error)); return null; }
   };
+  const safeURL = (value: string, from: string): URL | null => {
+    try { return new URL(value, from); } catch { return null; }
+  };
   const localURL = (value: string, from: string): string | null => {
     if (!value || value.startsWith('#') || /^(data:|blob:)/i.test(value)) return null;
-    const url = new URL(value, from);
-    return url.origin === PREVIEW_ORIGIN ? url.href : null;
+    const url = safeURL(value, from);
+    return url && url.origin === PREVIEW_ORIGIN ? url.href : null;
   };
   const asset = async (value: string, from: string): Promise<string> => {
     const url = localURL(value, from);
-    if (!url) return new URL(value, from).href;
+    if (!url) return safeURL(value, from)?.href ?? value;
     const resource = await attempt(url);
-    return resource ? dataURL(resource) + (new URL(url).hash || '') : url;
+    return resource ? dataURL(resource) + (safeURL(url, from)?.hash || '') : url;
   };
   const css = async (text: string, from: string): Promise<string> => {
     // CSS comments cannot declare dependencies. Keep quoted and unquoted url() values intact.
@@ -57,7 +64,7 @@ export function previewPacker(read: PreviewRead, noteMissing: NoteMissing) {
           replacement = sheet ? `@import "${encoded(await css(decoder.decode(sheet.bytes), url), 'text/css')}"` : `@import "${url}"`;
           styles.delete(url);
         }
-      } else replacement = match[0].startsWith('@import') ? `@import "${new URL(value, from).href}"` : `url("${await asset(value, from)}")`;
+      } else replacement = match[0].startsWith('@import') ? `@import "${safeURL(value, from)?.href ?? value}"` : `url("${await asset(value, from)}")`;
       text = text.slice(0, match.index) + replacement + text.slice(match.index! + match[0].length);
     }
     return text;
@@ -68,8 +75,9 @@ export function previewPacker(read: PreviewRead, noteMissing: NoteMissing) {
     const [refs] = parse(text);
     for (const ref of [...refs].reverse()) {
       if ((ref.type === 'dynamic' && ref.glob) || !ref.specifier || (!ref.specifier.startsWith('.') && !ref.specifier.startsWith('/'))) continue;
-      const url = new URL(ref.specifier, from).href;
-      if (new URL(url).origin !== PREVIEW_ORIGIN) continue;
+      const parsed = safeURL(ref.specifier, from);
+      if (!parsed || parsed.origin !== PREVIEW_ORIGIN) continue;
+      const url = parsed.href;
       await moduleFile(url);
       text = text.slice(0, ref.start) + (ref.type === 'dynamic' ? JSON.stringify(url) : url) + text.slice(ref.end);
     }

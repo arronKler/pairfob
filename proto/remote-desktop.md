@@ -20,7 +20,7 @@ Optional AC standby can be toggled locally with `pairfob desktop standby-on` and
 
 All ten desktop RPCs run inside the existing v1 encrypted RPC envelope on one established P2P epoch (`DesktopOpen`, `DesktopPing`, `DesktopInput`, `DesktopClose`, `DesktopRestart`, `DesktopClipboardRead`, `DesktopClipboardWrite`, `DesktopSources`, `DesktopSelectSource`, `DesktopSetQuality`). Any desktop RPC sent over the relay transport fails with `forbidden`.
 
-Desktop media uses a separate DTLS-SRTP WebRTC peer. By default, both endpoints use host and STUN-derived ICE candidates only (UDP or direct TCP), with no TURN relay candidates. Operators running their own infrastructure can opt into custom ICE servers:
+Desktop media uses a separate DTLS-SRTP WebRTC peer. By default, both endpoints use host and STUN-derived ICE candidates only (UDP or direct TCP), with no TURN relay candidates. The official origin's public `/api/config` stays STUN-only and never serves static TURN credentials; when daemon TURN is disabled, relay candidates in a browser offer are stripped if direct `host`/`srflx` candidates exist (and relay-only offers are rejected). Operators running their own infrastructure can opt into custom ICE servers:
 
 - **Daemon**: set `PAIRFOB_STUN_SERVERS` (comma-separated `stun:`/`stuns:` URLs) to override the default STUN list, and optionally set `PAIRFOB_TURN_URL` (`turn:`/`turns:` URL) with `PAIRFOB_TURN_USERNAME` and `PAIRFOB_TURN_CREDENTIAL` to allow self-hosted TURN relay candidates.
 - **Origin Worker**: set `ICE_SERVERS` to a JSON array of validated WebRTC `RTCIceServer` entries (`urls`, optional `username`, `credential`) served to the browser in origin config.
@@ -35,7 +35,7 @@ Takes a fresh `operation_id`, a recvonly `sdp` offer (1..65536 bytes), `control`
 
 The Mac reserves one pending or active slot:
 - A `DesktopOpen` from a different `device_id` fails with `conflict`.
-- A `DesktopOpen` from the same `device_id` preempts the prior pending or active slot, releases pressed keys and mouse buttons, logs `desktop_closed` with `reason: "preempted"` before the new slot logs `desktop_open`, and returns error code `kicked` to any displaced `DesktopOpen`, `DesktopPing`, `DesktopInput`, or control RPC on that old slot.
+- A `DesktopOpen` from the same `device_id` preempts the prior pending or active slot, releases pressed keys and mouse buttons, logs `desktop_closed` with `reason: "preempted"` before the new slot logs `desktop_open` (preserving an earlier `permission_revoked` reason if already revoking), and returns error code `kicked` to any displaced `DesktopOpen`, `DesktopPing`, `DesktopRestart`, `DesktopClipboardRead`/`Write`, `DesktopInput`, or control RPC on that old slot.
 
 Once capture starts, `DesktopOpen` returns `sdp` (answer), `display` (local display name), optional `source_id` (active display identifier), `control`, `audio`, and optional `quality`. The open `operation_id` becomes the `desktop_id`.
 
@@ -51,11 +51,11 @@ When the picture stops advancing without matching proof, the viewer pauses input
 
 ### `DesktopRestart`
 
-`DesktopRestart` performs an in-place WebRTC ICE restart on an active media peer without tearing down capture or losing the slot. It takes `desktop_id` and a fresh ICE-restart `sdp` offer (1..65536 bytes), is serialized per slot (a concurrent restart fails with `conflict`), runs with the direct restart timeout, resets the control lease to twelve seconds on success, audits `desktop_restart` (or `desktop_restart_failed`), and returns `{"sdp": "<answer>"}`.
+`DesktopRestart` performs an in-place WebRTC ICE restart on an active media peer without tearing down capture or losing the slot. It takes `desktop_id` and a fresh ICE-restart `sdp` offer (1..65536 bytes), is serialized per slot (a concurrent restart fails with `conflict`), runs with the direct restart timeout, resets the control lease to twelve seconds on success, audits `desktop_restart` (or `desktop_restart_failed`), and returns `{"sdp": "<answer>"}`. On a media-only disconnect, both endpoints suspend ordinary input and allow 3.5 seconds for recovery, pausing/extending that disconnect grace and control lease while a `DesktopRestart` is in flight.
 
 ### `DesktopClose` and stop reasons
 
-`DesktopClose` takes `desktop_id` and a fresh `operation_id` and can cancel a pending start. Its successful reply (`{}`) means the capture process has exited and the host can accept the next desktop session. On a media-only disconnect, both endpoints suspend ordinary input and allow 3.5 seconds for recovery. The host discards queued input and releases pressed keys and buttons. The control lease deadline still applies. A recovered viewer needs fresh frame evidence before sending new input. Closing, logout, screen lock, route teardown, and lease loss terminate capture and release pressed keys and mouse buttons.
+`DesktopClose` takes `desktop_id` and a fresh `operation_id` and can cancel a pending start. Its successful reply (`{}`) means the capture process has exited and the host can accept the next desktop session. On a media-only disconnect, both endpoints suspend ordinary input and allow 3.5 seconds for recovery (unless paused by an in-flight `DesktopRestart`). The host discards queued input and releases pressed keys and buttons. The control lease deadline still applies. A recovered viewer needs fresh frame evidence before sending new input. Closing, logout, screen lock, route teardown, and lease loss terminate capture and release pressed keys and mouse buttons.
 
 When capture fails to start or stops due to a host condition, `DesktopOpen` (`conflict`) or subsequent active-slot RPCs (`forbidden`) may prefix the error message with `[reason:<code>]` where `code` is one of `locked`, `sleeping`, `perm_screen`, `perm_accessibility`, `stopped_on_host`, or `display_unavailable`. `desktop_closed` and `desktop_open_failed` audit records include `reason` when available. Local policy is rechecked continuously during the session. Local audit records contain the device ID and approved mode/metadata; input contents, clipboard text, and display pixels are excluded.
 
@@ -74,16 +74,16 @@ Event kinds (see `proto/rpc.schema.json` for exact wire bounds):
 - `keydown`, `keyup`: split key edge events (`code`, `modifiers`, optional `text` up to 4096 bytes).
 - `release`: releases all currently held mouse buttons and held keys on the host.
 
-Key modifiers are a bitmask: Shift=1, Control=2, Option=4, Command=8 (`0..15`). For `keydown` and `keyup`, the host tracks held keycodes in a 256-bit mask and posts individual `CGEvent` down/up edges. Holding a key emits repeated `keydown` events while held so macOS applications receive natural autorepeat without synthesizing premature `keyup` events; `keyup` clears the held bit and posts the release edge. Any `release` event, media pause, input-queue saturation, disconnect, or stream exit automatically releases every held mouse button and every held key in the mask so no modifier or key stays stuck on the Mac.
+Key modifiers are a bitmask: Shift=1, Control=2, Option=4, Command=8 (`0..15`). For `keydown` and `keyup`, the host tracks held keycodes in a 256-bit mask and posts individual `CGEvent` down/up edges and modifier `kCGEventFlagsChanged` state (applied to subsequent keyboard, mouse, and scroll events) until `keyup` or `release`. Unicode text events are chunked in `<= 20` UTF-16 code units without splitting surrogate pairs. Holding a key emits repeated `keydown` events while held so macOS applications receive natural autorepeat without synthesizing premature `keyup` events; `keyup` clears the held bit and posts the release edge. Any `release` event, media pause, input-queue saturation, disconnect, or stream exit automatically releases every held mouse button and every held key in the mask so no modifier or key stays stuck on the Mac.
 
 Successful input acknowledges admission into the local input queue. An input refused while the host media path is paused returns `backpressure` and consumes its sequence. A saturated host input queue also returns `backpressure`, discards pending input, and releases held keys and buttons. The viewer discards rejected events and sends `release` before resuming control on a fresh picture. Outcomes are never replayed across a disconnect. The UI coalesces queued moves and retains ordered button edges.
 
 ## Clipboard: `DesktopClipboardRead`, `DesktopClipboardWrite`
 
-Both clipboard RPCs require an active P2P desktop session on the owning `desktop_id`. Clipboard payloads are UTF-8 plain text capped at 256 KiB (`262144` bytes); values exceeding the limit fail with `too_large`. Clipboard contents are never written to daemon audit logs (audit events record only `device_id` and `bytes`).
+Both clipboard RPCs require an active P2P desktop session on the owning `desktop_id` with `control` permission enabled (`slot.control && policy.Control`) and an unlocked Mac (`PFUnlocked()`). Clipboard payloads are UTF-8 plain text capped at 192 KiB (`196608` bytes, with marshaled RPC JSON payloads bounded by `aead.MaxPlaintext`); values exceeding the limit fail with `too_large`. Clipboard contents are never written to daemon audit logs (audit events record only `device_id` and `bytes`).
 
-- **`DesktopClipboardRead`**: takes `desktop_id` (allowed in both view-only and control sessions). Reads the Mac general pasteboard and returns `{"text": "..."}`, auditing `desktop_clipboard_read`.
-- **`DesktopClipboardWrite`**: takes `desktop_id`, a fresh `operation_id`, and `text`. Requires `control: true` and `policy.Control` (returns `forbidden` in view-only sessions). Deduplicates `operation_id` per desktop slot (up to 1,024 recent IDs; duplicates fail with `conflict`), writes the Mac general pasteboard, audits `desktop_clipboard_write`, and returns `{}`.
+- **`DesktopClipboardRead`**: takes `desktop_id`. Reads the Mac general pasteboard and returns `{"text": "..."}`, auditing `desktop_clipboard_read`.
+- **`DesktopClipboardWrite`**: takes `desktop_id`, a fresh `operation_id`, and `text`. Deduplicates `operation_id` per desktop slot (up to 1,024 recent IDs; duplicates fail with `conflict`), writes the Mac general pasteboard, audits `desktop_clipboard_write`, and returns `{}`.
 
 ## Live display, quality, and audio switching: `DesktopSources`, `DesktopSelectSource`, `DesktopSetQuality`
 
