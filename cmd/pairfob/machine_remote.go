@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
+	"net/url"
 	"os/exec"
 	"strings"
 	"sync"
@@ -251,11 +253,37 @@ func (r machineRemote) offer(ctx context.Context, target string) (*machineOffer,
 	if err != nil {
 		return nil, err
 	}
-	if event.Event != "offer" || event.Ref == "" || event.URL == "" || event.Code == "" || event.ExpiresAt == nil {
+	if event.Event != "offer" || event.Ref == "" || !validRemotePairURL(event.URL) || event.Code == "" || event.ExpiresAt == nil {
 		return nil, offer.fail(errors.New("the machine returned an invalid pairing offer"))
 	}
 	offer.Offer = event
 	return offer, nil
+}
+
+func validRemotePairURL(raw string) bool {
+	if len(raw) == 0 || len(raw) > 2048 {
+		return false
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || u.User != nil || u.Path != "/pair" || u.RawQuery != "" || u.Fragment == "" {
+		return false
+	}
+	switch u.Scheme {
+	case "https":
+	case "http":
+		host := u.Hostname()
+		ip := net.ParseIP(host)
+		if host != "127.0.0.1" && host != "localhost" && host != "::1" && (ip == nil || !ip.IsLoopback()) {
+			return false
+		}
+	default:
+		return false
+	}
+	fragment, err := url.ParseQuery(u.Fragment)
+	if err != nil {
+		return false
+	}
+	return fragment.Get("c") != "" && daemonIDPattern.MatchString(fragment.Get("d")) && fragment.Get("r") != ""
 }
 
 func (o *machineOffer) next() (pairOfferEvent, error) {

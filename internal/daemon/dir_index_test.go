@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -291,4 +292,64 @@ func TestDirIndexRebuildsForDifferentRoots(t *testing.T) {
 			t.Fatalf("served roots %v for %s", snapshot.Roots, want)
 		}
 	}
+}
+
+func TestDirIndexUnsortedMultiRootDoesNotLoop(t *testing.T) {
+	base := t.TempDir()
+	rootA := filepath.Join(base, "a")
+	rootZ := filepath.Join(base, "z")
+	nested := filepath.Join(rootA, "nested")
+	for _, dir := range []string{rootA, rootZ, nested} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	folded := foldDirIndexRoots([]string{rootZ, nested, rootA})
+	wantFolded := []string{rootA, rootZ}
+	if len(folded) != len(wantFolded) || folded[0] != wantFolded[0] || folded[1] != wantFolded[1] {
+		t.Fatalf("foldDirIndexRoots = %v, want %v", folded, wantFolded)
+	}
+
+	var listCalls atomic.Int32
+	indexer := &dirIndexer{
+		listDir: func(dir string) ([]os.DirEntry, error) {
+			listCalls.Add(1)
+			return os.ReadDir(dir)
+		},
+	}
+	done := make(chan dirIndexSnapshot, 1)
+	go func() {
+		snap, _ := indexer.snapshot([]string{rootZ, rootA}, "")
+		done <- snap
+	}()
+	var snap dirIndexSnapshot
+	select {
+	case snap = <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatalf("dirIndexer.snapshot looped on unsorted roots (listCalls=%d)", listCalls.Load())
+	}
+	if len(snap.Roots) != 2 || snap.Roots[0].Path != rootA || snap.Roots[1].Path != rootZ {
+		t.Fatalf("roots = %+v", snap.Roots)
+	}
+	callsAfterFirst := listCalls.Load()
+	if _, unchanged := indexer.snapshot([]string{rootZ, rootA}, snap.Version); !unchanged {
+		t.Fatal("second unsorted snapshot did not reuse cached index")
+	}
+	if _, unchanged := indexer.snapshot([]string{rootA, rootZ}, snap.Version); !unchanged {
+		t.Fatal("sorted snapshot did not reuse cached index")
+	}
+	if listCalls.Load() != callsAfterFirst {
+		t.Fatalf("rebuilt cached index on matching roots: %d -> %d", callsAfterFirst, listCalls.Load())
+	}
+
+	t.Setenv("PAIRFOB_ALLOWED_ROOTS", rootZ+string(filepath.ListSeparator)+rootA)
+	_, client := runtimeRPCClient(t, runtime.NewFake())
+	raw, err := client.RPC("DirIndex", map[string]any{"version": ""})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := decodeResult(t, raw)
+	dirIndexRootResult(t, result, rootA)
+	dirIndexRootResult(t, result, rootZ)
 }

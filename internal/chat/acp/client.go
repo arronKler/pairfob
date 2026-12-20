@@ -35,6 +35,7 @@ type Options struct {
 // Client is one ACP connection to one adapter process.
 type Client struct {
 	cmd    *exec.Cmd
+	cancel context.CancelFunc
 	stdin  io.WriteCloser
 	stdout *os.File
 	conn   *conn
@@ -69,7 +70,8 @@ func Start(opts Options) (*Client, error) {
 		return nil, errors.New("acp: start needs a command")
 	}
 
-	cmd := exec.Command(opts.Command[0], opts.Command[1:]...)
+	procCtx, cancel := context.WithCancel(context.Background())
+	cmd := exec.CommandContext(procCtx, opts.Command[0], opts.Command[1:]...)
 	cmd.Dir = opts.Dir
 	if opts.Env != nil {
 		cmd.Env = opts.Env
@@ -79,10 +81,12 @@ func Start(opts Options) (*Client, error) {
 	// when Wait returns, which can truncate a response still being read.
 	stdinRead, stdinWrite, err := os.Pipe()
 	if err != nil {
+		cancel()
 		return nil, fmt.Errorf("acp: stdin pipe: %w", err)
 	}
 	stdoutRead, stdoutWrite, err := os.Pipe()
 	if err != nil {
+		cancel()
 		stdinRead.Close()
 		stdinWrite.Close()
 		return nil, fmt.Errorf("acp: stdout pipe: %w", err)
@@ -93,6 +97,7 @@ func Start(opts Options) (*Client, error) {
 	cmd.Stderr = stderr
 
 	if err := cmd.Start(); err != nil {
+		cancel()
 		stdinRead.Close()
 		stdinWrite.Close()
 		stdoutRead.Close()
@@ -105,6 +110,7 @@ func Start(opts Options) (*Client, error) {
 
 	client := &Client{
 		cmd:         cmd,
+		cancel:      cancel,
 		stdin:       stdinWrite,
 		stdout:      stdoutRead,
 		stderr:      stderr,
@@ -136,10 +142,8 @@ func (c *Client) Close() error {
 		close(c.closingCh)
 		c.conn.fail(ErrClosed)
 		c.closeStdin()
-		if c.cmd.Process != nil {
-			if err := c.cmd.Process.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
-				c.closeErr = err
-			}
+		if c.cancel != nil {
+			c.cancel()
 		}
 		// A grandchild may hold the adapter's stdout open; closing our end
 		// makes the read loop finish instead of waiting forever.
@@ -336,7 +340,14 @@ func (c *Client) exitLoop() {
 		c.permissions = make(map[string]pendingPermission)
 		c.permMu.Unlock()
 		exit := Exit{Err: c.exitCause(), Code: c.exitCode(), Stderr: c.stderr.String()}
-		c.events <- Event{Kind: EventExit, Exit: &exit}
+		select {
+		case c.events <- Event{Kind: EventExit, Exit: &exit}:
+		default:
+			select {
+			case c.events <- Event{Kind: EventExit, Exit: &exit}:
+			case <-c.closingCh:
+			}
+		}
 		close(c.events)
 	})
 }

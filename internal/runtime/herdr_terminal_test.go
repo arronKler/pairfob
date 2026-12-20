@@ -52,6 +52,7 @@ while IFS= read -r line; do
 done
 `)
 	herdr := NewHerdr("/unused.sock")
+	herdr.Multi = true
 	herdr.TerminalBinary = binary
 	controller, err := herdr.OpenTerminal(context.Background(), TerminalOpen{
 		Session: NamedSession("alpha"), PaneID: "w0:p1", Cols: 80, Rows: 24, Takeover: true,
@@ -93,6 +94,7 @@ func TestHerdrTerminalCloseAfterTheChildExits(t *testing.T) {
 printf '%s\n' '{"type":"terminal.frame","seq":1,"encoding":"ansi","width":80,"height":24,"full":true,"bytes":"b2s="}'
 `)
 	herdr := NewHerdr("/unused.sock")
+	herdr.Multi = true
 	herdr.TerminalBinary = binary
 	controller, err := herdr.OpenTerminal(context.Background(), TerminalOpen{
 		Session: NamedSession("alpha"), PaneID: "w0:p1", Cols: 80, Rows: 24, Takeover: true,
@@ -128,9 +130,47 @@ func TestResolveHerdrBinaryFallsBackToHomeLocal(t *testing.T) {
 	}
 }
 
+func TestHerdrTerminalRejectsInvalidSessionAndUsesDoubleDash(t *testing.T) {
+	herdr := NewHerdr("/unused.sock")
+	if _, err := herdr.OpenTerminal(context.Background(), TerminalOpen{
+		Session: NamedSession("alpha"), PaneID: "w0:p1", Cols: 80, Rows: 24,
+	}); err == nil || !strings.Contains(err.Error(), "multi-session disabled") {
+		t.Fatalf("multi=false named session err = %v", err)
+	}
+
+	herdr.Multi = true
+	for _, bad := range []string{".", ".."} {
+		if _, err := herdr.OpenTerminal(context.Background(), TerminalOpen{
+			Session: NamedSession(bad), PaneID: "w0:p1", Cols: 80, Rows: 24,
+		}); err == nil || !strings.Contains(err.Error(), "invalid session name") {
+			t.Fatalf("session %q err = %v", bad, err)
+		}
+	}
+
+	argsLog := filepath.Join(t.TempDir(), "args.txt")
+	t.Setenv("PAIRFOB_TERMINAL_ARGS_LOG", argsLog)
+	herdr.TerminalBinary = writeTerminalFixture(t, `
+printf '%s\n' "$@" > "$PAIRFOB_TERMINAL_ARGS_LOG"
+printf '%s\n' '{"type":"terminal.frame","seq":1,"encoding":"ansi","width":80,"height":24,"full":true,"bytes":""}'
+`)
+	controller, err := herdr.OpenTerminal(context.Background(), TerminalOpen{
+		PaneID: "-flaglike", Cols: 80, Rows: 24, Takeover: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = controller.Close()
+	gotArgs := waitForFileText(t, argsLog, "--", "-flaglike")
+	lines := strings.Split(strings.TrimSpace(gotArgs), "\n")
+	if len(lines) < 2 || lines[len(lines)-2] != "--" || lines[len(lines)-1] != "-flaglike" {
+		t.Fatalf("args = %q, want -- before -flaglike", lines)
+	}
+}
+
 func TestHerdrTerminalRejectsInvalidFirstRecord(t *testing.T) {
 	binary := writeTerminalFixture(t, `printf '%s\n' '{"type":"terminal.frame","seq":1,"encoding":"text","width":80,"height":24,"full":true,"bytes":""}'`)
 	herdr := NewHerdr("/unused.sock")
+	herdr.Multi = true
 	herdr.TerminalBinary = binary
 	_, err := herdr.OpenTerminal(context.Background(), TerminalOpen{PaneID: "w0:p1", Cols: 80, Rows: 24})
 	if err == nil || !strings.Contains(err.Error(), "metadata is invalid") {

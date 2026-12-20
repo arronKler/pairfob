@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unsafe"
 
 	"pairfob/internal/crypto/aead"
 	"pairfob/internal/envelope"
@@ -236,6 +237,44 @@ func (e *Engine) handleDirectClose(route [16]byte, conn mux.Conn) {
 	}
 }
 
+func sessBefore(a, b *sess) bool {
+	return uintptr(unsafe.Pointer(a)) < uintptr(unsafe.Pointer(b))
+}
+
+func lockSendPair(a, b *sess) func() {
+	if a == b {
+		a.sendMu.Lock()
+		return a.sendMu.Unlock
+	}
+	first, second := a, b
+	if !sessBefore(a, b) {
+		first, second = b, a
+	}
+	first.sendMu.Lock()
+	second.sendMu.Lock()
+	return func() {
+		second.sendMu.Unlock()
+		first.sendMu.Unlock()
+	}
+}
+
+func lockRecvPair(a, b *sess) func() {
+	if a == b {
+		a.recvMu.Lock()
+		return a.recvMu.Unlock
+	}
+	first, second := a, b
+	if !sessBefore(a, b) {
+		first, second = b, a
+	}
+	first.recvMu.Lock()
+	second.recvMu.Lock()
+	return func() {
+		second.recvMu.Unlock()
+		first.recvMu.Unlock()
+	}
+}
+
 // rpcTransportCommit sends the final reply over relay, then switches the same
 // logical session (including its live terminal) to the fresh P2P key epoch.
 func (e *Engine) rpcTransportCommit(parent *sess, id string, params json.RawMessage) {
@@ -254,25 +293,38 @@ func (e *Engine) rpcTransportCommit(parent *sess, id string, params json.RawMess
 
 	e.mu.Lock()
 	candidate := e.sessions[route]
-	e.mu.Unlock()
 	if candidate == nil {
+		e.mu.Unlock()
 		e.replyErr(parent, id, "conflict", "P2P candidate expired")
 		return
 	}
+	preValid := candidate != parent &&
+		candidate.upgradeFrom == parent.routeID &&
+		parent.state == "established" && parent.transport == "relay" &&
+		e.sessions[parent.routeID] == parent &&
+		candidate.state == "upgrade_ready" && candidate.transport == "p2p" &&
+		candidate.deviceID == parent.deviceID &&
+		candidate.attemptID == input.AttemptID &&
+		candidate.link != nil && parent.s2c != nil
+	e.mu.Unlock()
+	if !preValid {
+		e.replyErr(parent, id, "conflict", "P2P candidate is not ready")
+		return
+	}
 
-	parent.sendMu.Lock()
-	candidate.sendMu.Lock()
+	unlockSend := lockSendPair(parent, candidate)
 
 	e.mu.Lock()
-	valid := parent.sendEpochLive() && candidate.sendEpochLive() &&
+	valid := candidate != parent &&
+		parent.sendEpochLive() && candidate.sendEpochLive() &&
 		parent.state == "established" && parent.transport == "relay" &&
 		e.sessions[parent.routeID] == parent && candidate.state == "upgrade_ready" &&
+		candidate.transport == "p2p" &&
 		candidate.upgradeFrom == parent.routeID && candidate.deviceID == parent.deviceID &&
 		candidate.attemptID == input.AttemptID && candidate.link != nil && parent.s2c != nil
 	if !valid {
 		e.mu.Unlock()
-		candidate.sendMu.Unlock()
-		parent.sendMu.Unlock()
+		unlockSend()
 		e.replyErr(parent, id, "conflict", "P2P candidate is not ready")
 		return
 	}
@@ -283,35 +335,29 @@ func (e *Engine) rpcTransportCommit(parent *sess, id string, params json.RawMess
 	})
 	if marshalErr != nil || len(body) > aead.MaxPlaintext {
 		e.mu.Unlock()
-		candidate.sendMu.Unlock()
-		parent.sendMu.Unlock()
+		unlockSend()
 		e.replyErr(parent, id, "internal", "transport commit is too large")
 		return
 	}
 	payload, sealErr := aead.Seal(parent.s2c, oldRoute, body)
 	if sealErr != nil {
 		e.mu.Unlock()
-		candidate.sendMu.Unlock()
-		parent.sendMu.Unlock()
+		unlockSend()
 		e.replyErr(parent, id, "internal", "transport commit could not be sealed")
 		return
 	}
 	e.mu.Unlock()
 	if e.sendSessionFrame(parent, envelope.Frame{Version: 1, Typ: envelope.TypFWD, RouteID: oldRoute, Payload: payload}) != nil {
-		candidate.sendMu.Unlock()
-		parent.sendMu.Unlock()
+		unlockSend()
 		return
 	}
 
-	parent.recvMu.Lock()
-	candidate.recvMu.Lock()
-	defer parent.recvMu.Unlock()
-	defer candidate.recvMu.Unlock()
+	unlockRecv := lockRecvPair(parent, candidate)
 	e.mu.Lock()
 	if e.sessions[oldRoute] != parent || e.sessions[route] != candidate {
 		e.mu.Unlock()
-		candidate.sendMu.Unlock()
-		parent.sendMu.Unlock()
+		unlockRecv()
+		unlockSend()
 		return
 	}
 	delete(e.sessions, oldRoute)
@@ -330,8 +376,8 @@ func (e *Engine) rpcTransportCommit(parent *sess, id string, params json.RawMess
 	e.sessions[route] = parent
 	e.byDevice[parent.deviceID] = route
 	e.mu.Unlock()
-	candidate.sendMu.Unlock()
-	parent.sendMu.Unlock()
+	unlockRecv()
+	unlockSend()
 	stopSessionRPC(candidate)
 	// The candidate epoch never established media (it stayed in upgrade_ready and
 	// its quota binds require an established session), but retire it explicitly.

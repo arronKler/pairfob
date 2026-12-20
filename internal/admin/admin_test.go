@@ -288,3 +288,34 @@ func TestServeRequiresService(t *testing.T) {
 		t.Fatal("nil service accepted")
 	}
 }
+
+func TestHandleConnEnforcesPeerUIDForAllOps(t *testing.T) {
+	svc := &fake{}
+	clientConn, serverConn := net.Pipe()
+	defer clientConn.Close()
+	go handleConn(serverConn, svc)
+	var pipeResp Response
+	if err := json.NewDecoder(clientConn).Decode(&pipeResp); err != nil {
+		t.Fatal(err)
+	}
+	if pipeResp.OK || !strings.Contains(pipeResp.Error, "cannot verify local operator") {
+		t.Fatalf("non-unix conn response = %+v", pipeResp)
+	}
+
+	prev := readPeerCredentials
+	readPeerCredentials = func(*net.UnixConn) (int, uint32, error) {
+		return 1234, uint32(os.Getuid() + 1), nil
+	}
+	t.Cleanup(func() { readPeerCredentials = prev })
+
+	sock := start(t, svc)
+	for _, op := range []string{"pair.status", "pair.new", "device.list", "daemon.info"} {
+		_, err := Call(sock, Request{Op: op})
+		if err == nil || !strings.Contains(err.Error(), "cannot verify local operator") {
+			t.Fatalf("op %q succeeded or wrong error for foreign UID: %v", op, err)
+		}
+	}
+	if svc.opened != 0 {
+		t.Fatalf("foreign UID invoked service: opened=%d", svc.opened)
+	}
+}

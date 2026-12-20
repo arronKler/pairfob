@@ -1,6 +1,7 @@
 package spake2plus
 
 import (
+	"crypto/elliptic"
 	"encoding/hex"
 	"testing"
 
@@ -55,5 +56,31 @@ func TestFrozenPairfobVectors(t *testing.T) {
 	}
 	if !ConfirmEqual(keysP.ConfirmP, keysV.ConfirmP) || !ConfirmEqual(keysP.ConfirmV, keysV.ConfirmV) {
 		t.Fatal("confirm tags not equal across sides")
+	}
+}
+
+func TestRejectsIdentityShare(t *testing.T) {
+	v := testvec.Load(t)
+	rec := DeriveRecord(v.NormalizedS, v.DaemonID, v.PairRefHex)
+
+	// Attacker sends shareV = w0 * N so Y - w0*N = O (identity element).
+	nx, ny := mustUnmarshal(nUncompressed)
+	wNx, wNy := curve.ScalarMult(nx, ny, pad32(rec.W0))
+	evilShareV := elliptic.Marshal(curve, wNx, wNy)
+
+	pr := NewProver(rec, IdProver(v.PairRefHex), v.DaemonID, v.Context)
+	pr.StartWithX(ScalarFromHex(v.ProverX))
+	if _, err := pr.Finish(evilShareV); err == nil {
+		t.Fatal("Prover.Finish accepted identity element Y - w0*N == O")
+	}
+
+	// Attacker sends shareP = w0 * M so X - w0*M = O (identity element).
+	mx, my := mustUnmarshal(mUncompressed)
+	wMx, wMy := curve.ScalarMult(mx, my, pad32(rec.W0))
+	evilShareP := elliptic.Marshal(curve, wMx, wMy)
+
+	ver := NewVerifier(rec, IdProver(v.PairRefHex), v.DaemonID, v.Context)
+	if _, _, err := ver.FinishWithY(evilShareP, ScalarFromHex(v.VerifierY)); err == nil {
+		t.Fatal("Verifier.FinishWithY accepted identity element X - w0*M == O")
 	}
 }

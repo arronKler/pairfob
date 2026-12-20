@@ -612,6 +612,65 @@ func waitForCondition(t *testing.T, limit time.Duration, cond func() bool) {
 	t.Fatal("timed out waiting for condition")
 }
 
+// TestUploadV2PoolNotStarvedByWaitingWrites: 4 waiting V2 writes parked on
+// missing predecessors must not starve StatusV2, CancelV2, or a 5th V2 write
+// across the 4-slot legacy uploadRPCConcurrency pool.
+func TestUploadV2PoolNotStarvedByWaitingWrites(t *testing.T) {
+	_, _, engine, client := uploadFixture(t)
+	restore := setV2WaitLimit(5 * time.Second)
+	defer restore()
+
+	data := make([]byte, 2*uploadChunkBytesV2)
+	uuids := []string{testUUID(720), testUUID(721), testUUID(722), testUUID(723)}
+	for i, uuid := range uuids {
+		beginV2(t, client, uuid, fmt.Sprintf("op_v2starve_b%02d000001", i), fmt.Sprintf("s%d.bin", i), data, "application/octet-stream", "w0:p1")
+	}
+
+	writeErrs := make(chan error, len(uuids))
+	for i, uuid := range uuids {
+		go func(i int, uuid string) {
+			_, err := writeV2(t, client, uuid, fmt.Sprintf("op_v2starve_w%02d000001", i), int(uploadChunkBytesV2), data[uploadChunkBytesV2:], "w0:p1")
+			writeErrs <- err
+		}(i, uuid)
+	}
+	for _, uuid := range uuids {
+		entry := engine.uploads.lookup(client.DeviceID, uuid)
+		waitForCondition(t, 2*time.Second, func() bool {
+			return entry != nil && entry.pipeline != nil && len(entry.pipeline.captureTickets()) == 1
+		})
+	}
+
+	// A 5th V2 write on a separate upload must still admit and complete (V2
+	// write pool is 16, not starved at 4).
+	fifthUUID := testUUID(724)
+	beginV2(t, client, fifthUUID, "op_v2starve_b04000001", "s4.bin", data[:uploadChunkBytesV2], "application/octet-stream", "w0:p1")
+	if _, err := writeV2(t, client, fifthUUID, "op_v2starve_w04000001", 0, data[:uploadChunkBytesV2], "w0:p1"); err != nil {
+		t.Fatalf("5th V2 write starved while 4 V2 writes waited: %v", err)
+	}
+	status, err := statusV2(t, client, fifthUUID, "w0:p1")
+	if err != nil || status["offset"] != float64(uploadChunkBytesV2) {
+		t.Fatalf("StatusV2 starved or wrong offset: %v %v", status, err)
+	}
+
+	// CancelV2 on all 4 stalled uploads must succeed promptly without
+	// rate_limited and unblock every waiting write immediately.
+	start := time.Now()
+	for i, uuid := range uuids {
+		res, err := cancelV2(t, client, uuid, fmt.Sprintf("op_v2starve_c%02d000001", i), "w0:p1")
+		if err != nil || res["state"] != "cancelled" {
+			t.Fatalf("CancelV2(%d) starved or failed: %v %v", i, res, err)
+		}
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("CancelV2 stalled behind 4 waiting writes: %v", elapsed)
+	}
+	for range uuids {
+		if err := <-writeErrs; err == nil || err.Error() != "conflict" {
+			t.Fatalf("cancelled waiting write err=%v, want conflict", err)
+		}
+	}
+}
+
 // setV2WaitLimit bounds the pipeline wait for tests.
 func setV2WaitLimit(d time.Duration) func() {
 	prev := uploadV2WaitLimit

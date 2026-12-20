@@ -462,6 +462,42 @@ func TestStartRequiresCommand(t *testing.T) {
 	}
 }
 
+func TestCloseDoesNotBlockWhenEventsChannelIsFull(t *testing.T) {
+	client, _ := startHelper(t, scenarioModes)
+	ctx := testContext(t)
+	if _, err := client.Initialize(ctx); err != nil {
+		t.Fatalf("initialize: %v", err)
+	}
+	// Fill the events buffer completely without reading from client.Events().
+	for i := 0; i < eventBuffer; i++ {
+		client.events <- Event{Kind: EventUpdate, Update: &Update{Kind: UpdatePlan}}
+	}
+	closed := make(chan error, 1)
+	go func() {
+		closed <- client.Close()
+	}()
+	select {
+	case err := <-closed:
+		if err != nil {
+			t.Fatalf("close err = %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close blocked with full events channel")
+	}
+	// exitLoop must unblock on closingCh and close events.
+	deadline := time.After(5 * time.Second)
+	for {
+		select {
+		case _, ok := <-client.Events():
+			if !ok {
+				return
+			}
+		case <-deadline:
+			t.Fatal("events channel was not closed after Close with full buffer")
+		}
+	}
+}
+
 func readLog(t *testing.T, path string) []map[string]any {
 	t.Helper()
 	data, err := os.ReadFile(path)

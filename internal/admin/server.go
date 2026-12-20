@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"strings"
 	"time"
 )
@@ -35,9 +36,21 @@ func Serve(ln net.Listener, svc Service) error {
 	}
 }
 
+var readPeerCredentials = peerCredentials
+
 func handleConn(conn net.Conn, svc Service) {
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(adminTimeout))
+	u, ok := conn.(*net.UnixConn)
+	if !ok {
+		_ = json.NewEncoder(conn).Encode(errResult(errors.New("cannot verify local operator")))
+		return
+	}
+	_, uid, err := readPeerCredentials(u)
+	if err != nil || uid != uint32(os.Getuid()) {
+		_ = json.NewEncoder(conn).Encode(errResult(errors.New("cannot verify local operator")))
+		return
+	}
 	var req Request
 	if err := json.NewDecoder(io.LimitReader(conn, maxAdminRequest)).Decode(&req); err != nil {
 		_ = json.NewEncoder(conn).Encode(errResult(fmt.Errorf("bad_request")))

@@ -23,7 +23,7 @@ func (e *Engine) rpcWorkspaceResolve(s *sess, id string, params json.RawMessage)
 		return
 	}
 	home := ""
-	if strings.HasPrefix(p.Path, "~/") {
+	if p.Path == "~" || strings.HasPrefix(p.Path, "~/") {
 		var err error
 		home, err = os.UserHomeDir()
 		if err != nil {
