@@ -14,12 +14,17 @@ type Client = {
 type Storage = { body?: string; blocked?: boolean; resolutions?: Map<string, string>; language?: Promise<void>; failShows?: number };
 type NoticeOptions = { tag?: string; renotify?: boolean; silent?: boolean; body?: string; data?: { event?: string; event_at?: string; kind?: string; url?: string } };
 type Notice = NoticeOptions & { title: string; close(): void };
-function harness(mode: "current" | "old" | "closed" | "no-client" | "homepage" | "focus-rejected", storage: Storage = {}) {
+function harness(mode: "current" | "old" | "closed" | "no-client" | "docs" | "focus-rejected" | "pair-slash" | "pair-html" | "root", storage: Storage = {}) {
   const calls: string[] = [];
   const shown: Notice[] = [];
   const deliveries: NoticeOptions[] = [];
+  const clientUrl = mode === "docs" ? `${origin}/doc/`
+    : mode === "pair-slash" ? `${origin}/pair/`
+      : mode === "pair-html" ? `${origin}/pair.html`
+        : mode === "root" ? `${origin}/`
+          : `${origin}/pair`;
   const client: Client = {
-    url: mode === "homepage" ? `${origin}/` : `${origin}/pair`,
+    url: clientUrl,
     focus: async () => {
       calls.push("focus");
       if (mode === "focus-rejected") throw new Error("private browser error");
@@ -29,7 +34,9 @@ function harness(mode: "current" | "old" | "closed" | "no-client" | "homepage" |
     postMessage(data, ports) {
       expect(data).toEqual({ type: "pairfob_notify", url: target });
       calls.push("message");
-      if (mode === "current" || mode === "focus-rejected") ports[0]!.postMessage({ type: "pairfob_notify_captured" });
+      if (mode === "current" || mode === "focus-rejected" || mode === "pair-slash" || mode === "pair-html" || mode === "root") {
+        ports[0]!.postMessage({ type: "pairfob_notify_captured" });
+      }
     },
   };
   let click!: (event: unknown) => void;
@@ -128,10 +135,16 @@ test("a page predating the message receiver falls back to its deep-link URL", as
   expect(h.calls).toEqual(["close", "message", "focus", `navigate:${target}`]);
 });
 
-for (const mode of ["no-client", "homepage"] as const) test(`${mode}: open the app with the cold-start target`, async () => {
+for (const mode of ["no-client", "docs"] as const) test(`${mode}: open the app with the cold-start target`, async () => {
   const h = harness(mode);
   await h.tap();
   expect(h.calls).toEqual(["close", `open:${target}`]);
+});
+
+for (const mode of ["pair-slash", "pair-html", "root"] as const) test(`${mode}: matches running app aliases`, async () => {
+  const h = harness(mode);
+  await h.tap();
+  expect(h.calls).toEqual(["close", "message", "focus"]);
 });
 
 test("a client closing during delivery falls back to opening a window", async () => {

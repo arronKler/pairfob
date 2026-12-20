@@ -359,4 +359,19 @@ describe("checkpoint validation", () => {
     expectCode({ ...base, size: ATTACHMENT_MAX_FILE_BYTES + 1 }, "too_large");
     expectCode({ ...base, name: "" }, "invalid_argument");
   });
+
+  test("uploadAttachment strips MIME parameters and falls back when malformed", async () => {
+    const withParams = new File([new Uint8Array([1, 2, 3])], "data.bin", { type: "text/plain;charset=utf-8" });
+    let cp1: AttachmentCheckpoint | null = null;
+    const m1 = mockSession({ commit: () => ({ upload_id: UPLOAD_ID, state: "committed", offset: withParams.size, size: withParams.size, sha256: cp1!.sha256, chunk_bytes: ATTACHMENT_CHUNK_BYTES, path: "/tmp/data.bin", relative_path: "data.bin", name: "data.bin", mime: "text/plain" }) }, { size: withParams.size });
+    await uploadAttachment(m1.session, "w1:p1", withParams, { onCheckpoint: (cp) => { cp1 = cp; } });
+    expect(cp1!.mime).toBe("text/plain");
+    expect((m1.calls[0].params as Record<string, unknown>).mime).toBe("text/plain");
+
+    const invalidType = new File([new Uint8Array([1, 2, 3])], "data.bin", { type: "not a valid/mime type" });
+    let cp2: AttachmentCheckpoint | null = null;
+    const m2 = mockSession({}, { size: invalidType.size });
+    await uploadAttachment(m2.session, "w1:p1", invalidType, { onCheckpoint: (cp) => { cp2 = cp; } });
+    expect(cp2!.mime).toBe("application/octet-stream");
+  });
 });

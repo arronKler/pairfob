@@ -321,6 +321,13 @@ async function commitUpload(
   return committed;
 }
 
+const ATTACHMENT_MIME = /^[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,63}\/[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,63}$/u;
+
+function normalizeAttachmentMime(raw: string): string {
+  const base = raw.split(";", 1)[0].trim();
+  return ATTACHMENT_MIME.test(base) ? base : "application/octet-stream";
+}
+
 /**
  * Hash, begin, transfer and commit one attachment. The checkpoint is emitted
  * before the first RPC so callers can retain the upload id immediately.
@@ -337,7 +344,7 @@ export async function uploadAttachment(
   const { methods, version } = chooseUploadMethods(session);
   validateFile(file);
   requireNonEmptyText(file.name, "name", 256);
-  const mime = file.type || "application/octet-stream";
+  const mime = normalizeAttachmentMime(file.type || "");
   requireNonEmptyText(mime, "mime", 128);
   checkAbort(options?.signal);
 

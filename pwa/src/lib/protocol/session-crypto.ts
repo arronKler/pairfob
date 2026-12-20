@@ -65,14 +65,15 @@ export async function createSessionCrypto(
 ): Promise<SessionCrypto> {
   if (!subtle || unsupportedX.has(subtle)) return legacySessionCrypto(subtle);
   let keys: CryptoKeyPair;
+  let publicKey: Uint8Array;
   try {
     keys = await subtle.generateKey("X25519", false, ["deriveBits"]) as CryptoKeyPair;
+    publicKey = new Uint8Array(await subtle.exportKey("raw", keys.publicKey));
   } catch (error) {
     if (!unsupported(error)) throw error;
     unsupportedX.add(subtle);
     return legacySessionCrypto(subtle);
   }
-  const publicKey = new Uint8Array(await subtle.exportKey("raw", keys.publicKey));
   let secret: CryptoKey | null = keys.privateKey;
   return {
     publicKey,
@@ -81,8 +82,14 @@ export async function createSessionCrypto(
       if (!secret) throw new Error("session ephemeral key is retired");
       const privateKey = secret;
       secret = null;
-      const publicPeer = await subtle.importKey("raw", peer.slice(), "X25519", false, []);
-      return new Uint8Array(await subtle.deriveBits({ name: "X25519", public: publicPeer }, privateKey, 256));
+      try {
+        const publicPeer = await subtle.importKey("raw", peer.slice(), "X25519", false, []);
+        return new Uint8Array(await subtle.deriveBits({ name: "X25519", public: publicPeer }, privateKey, 256));
+      } catch (error) {
+        if (!unsupported(error)) throw error;
+        unsupportedX.add(subtle);
+        throw error;
+      }
     },
     dispose: () => { secret = null; },
   };

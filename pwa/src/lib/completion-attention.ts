@@ -197,9 +197,22 @@ export function markCompletionSeen(
   const token = agent ? completionToken(agent) : true;
   if (current[paneId] === token) return current;
   const next = { ...current, [paneId]: token };
-  if (!Object.hasOwn(current, paneId) && Object.keys(next).length > receiptLimit) {
-    const absent = Object.keys(current).find(id => !Object.hasOwn(runtimeStatuses, id));
-    if (absent !== undefined) delete next[absent];
+  let total = Object.keys(next).length;
+  if (total > receiptLimit) {
+    for (const id of Object.keys(current)) {
+      if (total <= receiptLimit) break;
+      if (!Object.hasOwn(runtimeStatuses, id)) {
+        delete next[id];
+        total -= 1;
+      }
+    }
+    for (const id of Object.keys(current)) {
+      if (total <= receiptLimit) break;
+      if (id !== paneId && Object.hasOwn(next, id)) {
+        delete next[id];
+        total -= 1;
+      }
+    }
   }
   return next;
 }

@@ -23,7 +23,7 @@ dialog.modal.command-palette > form {
     --palette-top: clamp(40px, 11.5dvh, 104px);
     width: min(640px, calc(100vw - 32px));
     /* The visual viewport, so a tablet's keyboard shortens the list instead of covering it. */
-    max-height: min(40rem, calc(var(--vv-height, 100dvh) - var(--palette-top) - 24px));
+    max-height: min(40rem, calc(var(--vv-height, 100dvh) - var(--palette-top) - var(--safe-top, 0px) - 24px));
     margin: var(--palette-top) auto auto;
     padding: 0;
     border-radius: var(--r-lg);
@@ -44,7 +44,12 @@ dialog.modal.command-palette > form {
    viewport so its last rows and the key hints stay reachable; the list is the
    part that scrolls. */
 @media (max-width: 899.98px) {
-  dialog.modal.command-palette { max-height: calc(var(--vv-height, 100dvh) - 24px); padding: 0; overflow: hidden; }
+  dialog.modal.command-palette:where(:not(.desk-form)) {
+    margin-bottom: var(--kb, 0px);
+    max-height: calc(var(--vv-height, 100dvh) - var(--safe-top, 0px) - 24px);
+    padding: 0;
+    overflow: hidden;
+  }
   dialog.modal.command-palette[open] { display: flex; }
   dialog.modal.command-palette > form { flex: 1 1 auto; }
 }

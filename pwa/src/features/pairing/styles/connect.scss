@@ -231,7 +231,7 @@ html[data-standalone="1"] .page.connect-page { min-height: 100vh; }
      form is centred like the card of a wide window and is not lifted. */
   dialog.modal.pair-code-sheet:where(:not(.desk-form)) {
     margin-bottom: var(--kb, 0px);
-    max-height: calc(var(--vv-height, 100dvh) - 12px);
+    max-height: calc(var(--vv-height, 100dvh) - var(--safe-top, 0px) - 12px);
   }
 }
 

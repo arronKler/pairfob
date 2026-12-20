@@ -10,11 +10,11 @@ import {
 const id = "a".repeat(32);
 
 function harness(source: () => Promise<{ bytes: Uint8Array; eof: boolean }>, base?: string) {
-  const messages: Array<{ data: Record<string, unknown>; transfer?: Transferable[] }> = [];
+  const messages: Array<{ data: Record<string, unknown>; args: number }> = [];
   let closed = false;
   const channel: DownloadChannel = {
     onmessage: null,
-    postMessage(data, transfer) { messages.push({ data: data as Record<string, unknown>, transfer }); },
+    postMessage(data) { messages.push({ data: data as Record<string, unknown>, args: arguments.length }); },
     close() { closed = true; },
   };
   const frame: DownloadFrame & { removed: boolean } = {
@@ -49,7 +49,7 @@ test("the worker pulls one chunk at a time and the page posts it back", async ()
   expect(reads).toBe(1);
   const chunk = h.messages.find((message) => message.data.type === "chunk");
   expect(chunk?.data.eof).toBe(true);
-  expect(chunk?.transfer?.length).toBe(1);
+  expect(chunk?.args).toBe(1);
 
   h.channel.onmessage!({ data: { type: "done", id } });
   await h.download.promise;

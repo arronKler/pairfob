@@ -23,9 +23,13 @@ export function readConsole(computer: Computer): string {
 export function saveConsole(computer: Computer, raw: string): void {
   const url = consoleURL(raw);
   if (!url) throw new Error("Invalid recovery console URL");
-  localStorage.setItem(key(computer.daemonId), JSON.stringify({ fp: computer.fp, device: computer.deviceId, url: url.href }));
+  try {
+    localStorage.setItem(key(computer.daemonId), JSON.stringify({ fp: computer.fp, device: computer.deviceId, url: url.href }));
+  } catch { /* local storage may be unavailable or full */ }
 }
 
 export function forgetConsole(id: string): void {
-  localStorage.removeItem(key(id));
+  try {
+    localStorage.removeItem(key(id));
+  } catch { /* local storage may be unavailable */ }
 }

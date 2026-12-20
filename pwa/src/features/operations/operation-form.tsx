@@ -1,3 +1,4 @@
+import { hardwareKeyboard } from "../../shared/ui/dom/input-mode";
 import { SheetHandle } from "../../shared/ui/overlay/sheet-content";
 import { createContext, useContext, useLayoutEffect, useState, type ReactNode } from "react";
 import { t } from "../../lib/i18n";
@@ -56,7 +57,7 @@ export function OperationFrame<T>({ modal, title, children, onSubmit, onInput, f
       close: modal.dismiss });
   }, [modal]);
   return <ModalFrame modal={modal} title={title} className={`modal operation-modal ${step}`.trim()} onSubmit={onSubmit} onInput={onInput} deskClose
-    focus={form => focusDialog ? modal.dialog.current?.focus() : form.querySelector<HTMLElement>("input, select, textarea, button")?.focus()}
+    focus={form => !focusDialog && hardwareKeyboard() ? form.querySelector<HTMLElement>("input:not([type='hidden']), select, textarea, button")?.focus() : modal.dialog.current?.focus()}
     heading={<><SheetHandle />
       <h2 id={modal.titleId} className="modal-title">{title}</h2></>}>
     {children}

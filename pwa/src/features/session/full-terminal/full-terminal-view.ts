@@ -1,4 +1,10 @@
-import type { LocalizedText } from "../../../lib/i18n";
+import { agentTitle } from "../../../lib/dashboard";
+import { t, type LocalizedText } from "../../../lib/i18n";
+import { canInterruptAgent } from "../../connection/runtime-status";
+import { selectedAgent } from "../../dashboard/catalog-store";
+import { composeLive } from "../compose-store";
+import { isFullTerminal, openPaneId } from "../session-store";
+import { fullTerminalOwnerKey } from "./full-terminal-engine";
 import { sameFullTerminalView } from "./model";
 import type { FullTerminalStage } from "./full-terminal-state";
 
@@ -57,4 +63,27 @@ export function publishFullTerminalView(next: FullTerminalViewSnapshot): void {
 
 export function resetFullTerminalView(): void {
   publishFullTerminalView(emptySnapshot);
+}
+
+export function buildFullTerminalView(state: {
+  stage: FullTerminalStage;
+  detail: LocalizedText;
+  retry: boolean;
+  opening: boolean;
+  bridgeId: string;
+  keyboardOpen: boolean;
+}): FullTerminalViewSnapshot {
+  const selected = selectedAgent();
+  return {
+    owner: fullTerminalOwnerKey(),
+    paneId: openPaneId(),
+    title: selected ? agentTitle(selected) : t("title.terminal"),
+    working: canInterruptAgent(selected?.status ?? ""),
+    stage: state.stage,
+    detail: state.detail,
+    retry: Boolean(isFullTerminal() && state.retry && !state.opening && !state.bridgeId),
+    busy: state.opening,
+    composeLive: composeLive(),
+    keyboardOpen: state.keyboardOpen,
+  };
 }

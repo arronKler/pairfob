@@ -123,3 +123,44 @@ test("only public verification keys are cached, shared concurrently and bounded 
     expect(imports).toBe(18); // The oldest public key was evicted.
   } finally { a.dispose(); b.dispose(); }
 });
+
+test("partial WebCrypto X25519 failing on exportKey, importKey, or deriveBits marks provider unsupported and falls back", async () => {
+  let exportAttempts = 0;
+  const exportFailSubtle = provider({
+    exportKey: (() => { exportAttempts++; return Promise.reject(unsupported()); }) as SubtleCrypto["exportKey"],
+  });
+  for (let i = 0; i < 2; i++) {
+    const client = await createSessionCrypto(exportFailSubtle);
+    const daemon = x25519.utils.randomPrivateKey();
+    expect(await client.sharedSecret(x25519.getPublicKey(daemon))).toEqual(x25519.getSharedSecret(daemon, client.publicKey));
+    client.dispose();
+  }
+  expect(exportAttempts).toBe(1);
+
+  let deriveAttempts = 0;
+  const deriveFailSubtle = provider({
+    deriveBits: (() => { deriveAttempts++; return Promise.reject(unsupported()); }) as SubtleCrypto["deriveBits"],
+  });
+  const firstDerive = await createSessionCrypto(deriveFailSubtle);
+  await expect(firstDerive.sharedSecret(x25519.getPublicKey(x25519.utils.randomPrivateKey()))).rejects.toThrow("algorithm unavailable");
+  const retryDerive = await createSessionCrypto(deriveFailSubtle);
+  const daemon2 = x25519.utils.randomPrivateKey();
+  expect(await retryDerive.sharedSecret(x25519.getPublicKey(daemon2))).toEqual(x25519.getSharedSecret(daemon2, retryDerive.publicKey));
+  retryDerive.dispose();
+  expect(deriveAttempts).toBe(1);
+
+  let importXAttempts = 0;
+  const importFailSubtle = provider({
+    importKey: ((...args: Parameters<SubtleCrypto["importKey"]>) => {
+      if (args[2] === "X25519") { importXAttempts++; return Promise.reject(unsupported()); }
+      return native.importKey(...args);
+    }) as SubtleCrypto["importKey"],
+  });
+  const firstImport = await createSessionCrypto(importFailSubtle);
+  await expect(firstImport.sharedSecret(x25519.getPublicKey(x25519.utils.randomPrivateKey()))).rejects.toThrow("algorithm unavailable");
+  const retryImport = await createSessionCrypto(importFailSubtle);
+  const daemon3 = x25519.utils.randomPrivateKey();
+  expect(await retryImport.sharedSecret(x25519.getPublicKey(daemon3))).toEqual(x25519.getSharedSecret(daemon3, retryImport.publicKey));
+  retryImport.dispose();
+  expect(importXAttempts).toBe(1);
+});

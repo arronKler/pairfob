@@ -17,10 +17,10 @@ export function MarkdownPreview({ content, root }: { content: string; root: stri
   const open = (event: MouseEvent<HTMLDivElement>) => {
     const link = (event.target as Element).closest?.("a[data-file-ref]");
     if (!link) return;
+    event.preventDefault();
     const reference = parseFileReference(link.getAttribute("data-file-ref") || "");
     const target = reference && workspaceReferencePath(reference, root);
     if (!reference || target === null) return;
-    event.preventDefault();
     if (target) void loadWorkspaceFile(target, reference.line ?? null);
   };
   return <section className="workspace-markdown" aria-label={t("preview.markdownTitle")}>

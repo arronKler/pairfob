@@ -272,18 +272,47 @@ function readStore<T>(db: IDBDatabase, name: string, read: (store: IDBObjectStor
   });
 }
 
+function runWriteTransaction(
+  db: IDBDatabase,
+  storeName: string,
+  failLabel: string,
+  run: (store: IDBObjectStore) => IDBRequest<number> | void,
+  onCount?: (count: number) => void,
+): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(storeName, "readwrite");
+    const store = tx.objectStore(storeName);
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      reject(storageTimeout());
+      try { tx.abort(); } catch { /* already completed */ }
+    }, CREDENTIAL_READ_TIMEOUT_MS);
+    const finish = (err?: Error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (err) reject(err);
+      else resolve();
+    };
+    const count = run(store);
+    tx.oncomplete = () => {
+      if (count && onCount) onCount(count.result);
+      finish();
+    };
+    tx.onerror = () => finish(tx.error || new Error(`${failLabel} failed`));
+    tx.onabort = () => finish(tx.error || new Error(`${failLabel} aborted`));
+  });
+}
+
 export async function saveCredential(pair: PairResult): Promise<void> {
   const db = await openDatabase();
   try {
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE, "readwrite");
-      const store = tx.objectStore(STORE);
+    await runWriteTransaction(db, STORE, "credential write", (store) => {
       store.put(encodeCredential(pair));
-      const count = store.count();
-      tx.oncomplete = () => { rememberSavedCount(count.result); resolve(); };
-      tx.onerror = () => reject(tx.error || new Error("credential write failed"));
-      tx.onabort = () => reject(tx.error || new Error("credential write aborted"));
-    });
+      return store.count();
+    }, rememberSavedCount);
   } finally {
     db.close();
   }
@@ -302,16 +331,9 @@ async function readSetting(key: string): Promise<unknown> {
 async function writeSetting(key: string, value: unknown): Promise<void> {
   const db = await openDatabase();
   try {
-    await new Promise<void>((resolve, reject) => {
-      if (!db.objectStoreNames.contains(SETTINGS)) {
-        resolve();
-        return;
-      }
-      const tx = db.transaction(SETTINGS, "readwrite");
-      tx.objectStore(SETTINGS).put(value, key);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error || new Error("setting write failed"));
-      tx.onabort = () => reject(tx.error || new Error("setting write aborted"));
+    if (!db.objectStoreNames.contains(SETTINGS)) return;
+    await runWriteTransaction(db, SETTINGS, "setting write", (store) => {
+      store.put(value, key);
     });
   } finally {
     db.close();
@@ -379,16 +401,10 @@ export async function deleteCredential(daemonId: string): Promise<void> {
   let db: IDBDatabase | undefined;
   try {
     db = await openDatabase();
-    const opened = db;
-    await new Promise<void>((resolve, reject) => {
-      const tx = opened.transaction(STORE, "readwrite");
-      const store = tx.objectStore(STORE);
+    await runWriteTransaction(db, STORE, "credential delete", (store) => {
       store.delete(daemonId);
-      const count = store.count();
-      tx.oncomplete = () => { rememberSavedCount(count.result); resolve(); };
-      tx.onerror = () => reject(tx.error || new Error("credential delete failed"));
-      tx.onabort = () => reject(tx.error || new Error("credential delete aborted"));
-    });
+      return store.count();
+    }, rememberSavedCount);
     try { forgetConsole(daemonId); } catch { /* local storage may be disabled */ }
     recordConnectionDiagnostic({ event: "credential_deleted" });
   } catch (error) {

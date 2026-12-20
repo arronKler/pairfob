@@ -14,6 +14,8 @@
 		A1F0B1022C3D4E5F60718293 /* PairfobBridgeViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F0B1012C3D4E5F60718293 /* PairfobBridgeViewController.swift */; };
 		A1F0B1042C3D4E5F60718293 /* NotifyBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F0B1032C3D4E5F60718293 /* NotifyBridge.swift */; };
 		A1F0B1062C3D4E5F60718293 /* BackgroundRefresh.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F0B1052C3D4E5F60718293 /* BackgroundRefresh.swift */; };
+		A1F0B10B2C3D4E5F60718293 /* DownloadBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F0B10A2C3D4E5F60718293 /* DownloadBridge.swift */; };
+		A1F0B10E2C3D4E5F60718293 /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = A1F0B10D2C3D4E5F60718293 /* InfoPlist.strings */; };
 		A1F0B1092C3D4E5F60718293 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = A1F0B1072C3D4E5F60718293 /* PrivacyInfo.xcprivacy */; };
 		504EC30D1FED79650016851F /* Main.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 504EC30B1FED79650016851F /* Main.storyboard */; };
 		504EC30F1FED79650016851F /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 504EC30E1FED79650016851F /* Assets.xcassets */; };
@@ -30,6 +32,10 @@
 		A1F0B1012C3D4E5F60718293 /* PairfobBridgeViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairfobBridgeViewController.swift; sourceTree = "<group>"; };
 		A1F0B1032C3D4E5F60718293 /* NotifyBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotifyBridge.swift; sourceTree = "<group>"; };
 		A1F0B1052C3D4E5F60718293 /* BackgroundRefresh.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundRefresh.swift; sourceTree = "<group>"; };
+		A1F0B10A2C3D4E5F60718293 /* DownloadBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadBridge.swift; sourceTree = "<group>"; };
+		A1F0B10C2C3D4E5F60718293 /* Info-Debug.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "Info-Debug.plist"; sourceTree = "<group>"; };
+		A1F0B10F2C3D4E5F60718293 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/InfoPlist.strings; sourceTree = "<group>"; };
+		A1F0B1102C3D4E5F60718293 /* zh-Hans */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "zh-Hans.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
 		A1F0B1072C3D4E5F60718293 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		504EC30C1FED79650016851F /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; name = Base; path = Base.lproj/Main.storyboard; sourceTree = "<group>"; };
 		504EC30E1FED79650016851F /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
@@ -78,11 +84,14 @@
 				A1F0B1012C3D4E5F60718293 /* PairfobBridgeViewController.swift */,
 				A1F0B1032C3D4E5F60718293 /* NotifyBridge.swift */,
 				A1F0B1052C3D4E5F60718293 /* BackgroundRefresh.swift */,
+				A1F0B10A2C3D4E5F60718293 /* DownloadBridge.swift */,
 				A1F0B1072C3D4E5F60718293 /* PrivacyInfo.xcprivacy */,
+				A1F0B10D2C3D4E5F60718293 /* InfoPlist.strings */,
 				504EC30B1FED79650016851F /* Main.storyboard */,
 				504EC30E1FED79650016851F /* Assets.xcassets */,
 				504EC3101FED79650016851F /* LaunchScreen.storyboard */,
 				504EC3131FED79650016851F /* Info.plist */,
+				A1F0B10C2C3D4E5F60718293 /* Info-Debug.plist */,
 				2FAD9762203C412B000D30F8 /* config.xml */,
 				50B271D01FEDC1A000F3C39B /* public */,
 			);
@@ -134,6 +143,7 @@
 			hasScannedForEncodings = 0;
 			knownRegions = (
 				en,
+				"zh-Hans",
 				Base,
 			);
 			mainGroup = 504EC2FB1FED79650016851F;
@@ -160,6 +170,7 @@
 				A1F0B1092C3D4E5F60718293 /* PrivacyInfo.xcprivacy in Resources */,
 				50379B232058CBB4000EE86E /* capacitor.config.json in Resources */,
 				504EC30D1FED79650016851F /* Main.storyboard in Resources */,
+				A1F0B10E2C3D4E5F60718293 /* InfoPlist.strings in Resources */,
 				2FAD9763203C412B000D30F8 /* config.xml in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -176,6 +187,7 @@
 				A1F0B1022C3D4E5F60718293 /* PairfobBridgeViewController.swift in Sources */,
 				A1F0B1042C3D4E5F60718293 /* NotifyBridge.swift in Sources */,
 				A1F0B1062C3D4E5F60718293 /* BackgroundRefresh.swift in Sources */,
+				A1F0B10B2C3D4E5F60718293 /* DownloadBridge.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -196,6 +208,15 @@
 				504EC3111FED79650016851F /* Base */,
 			);
 			name = LaunchScreen.storyboard;
+			sourceTree = "<group>";
+		};
+		A1F0B10D2C3D4E5F60718293 /* InfoPlist.strings */ = {
+			isa = PBXVariantGroup;
+			children = (
+				A1F0B10F2C3D4E5F60718293 /* en */,
+				A1F0B1102C3D4E5F60718293 /* zh-Hans */,
+			);
+			name = InfoPlist.strings;
 			sourceTree = "<group>";
 		};
 /* End PBXVariantGroup section */
@@ -317,14 +338,14 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
-				INFOPLIST_FILE = App/Info.plist;
+				INFOPLIST_FILE = "App/Info-Debug.plist";
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 1.0.0;
-				OTHER_SWIFT_FLAGS = "$(inherited) \"-D\" \"COCOAPODS\" \"-DDEBUG\"";
+				OTHER_SWIFT_FLAGS = "$(inherited) \"-DDEBUG\"";
 				PRODUCT_BUNDLE_IDENTIFIER = com.pairfob.app;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;

@@ -59,14 +59,29 @@ const FRIENDLY_CODES = [
   "bad_signature",
   "invalid_credential",
   "bad_result",
+  "app_load_failed",
+  "bad_response",
+  "invalid_response",
 ] as const;
 
 const FRIENDLY_SET = new Set<string>(FRIENDLY_CODES);
+const CODE_ALIASES: Record<string, CopyKey> = {
+  app_load_failed: "err.appLoad",
+  bad_response: "err.bad_message",
+  invalid_response: "err.bad_message",
+};
 
-function errorCopy(code: string): string | undefined {
+function copyKeyFor(code: string): CopyKey | undefined {
+  const alias = Object.hasOwn(CODE_ALIASES, code) ? CODE_ALIASES[code] : undefined;
+  if (alias && hasCopy(alias)) return alias;
   const key = `err.${code}`;
   if (!FRIENDLY_SET.has(code) || !hasCopy(key)) return undefined;
-  return t(key as CopyKey, { relay: relayHost() });
+  return key as CopyKey;
+}
+
+function errorCopy(code: string): string | undefined {
+  const key = copyKeyFor(code);
+  return key ? t(key, { relay: relayHost() }) : undefined;
 }
 
 /** Fail-closed copy when a public code has no specific next step. */
@@ -111,8 +126,8 @@ export function noticeFor(code: string): string {
 export function messageCopy(error: unknown, context: "mutation" | "read" = "mutation") {
   if (error instanceof ProtocolError) {
     if (context === "read" && error.code === "too_large") return copy("err.readTooLarge");
-    const key = `err.${error.code}`;
-    if (FRIENDLY_SET.has(error.code) && hasCopy(key)) return copy(key);
+    const key = copyKeyFor(error.code);
+    if (key) return copy(key);
   }
   return copy("err.generic");
 }
