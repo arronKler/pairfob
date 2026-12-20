@@ -253,6 +253,11 @@ def preserve(base, public, channel, receipt_path, required=False):
                     save("desktop/" + name, payloads[name])
                 save("desktop/SHA256SUMS", checksums)
                 save("desktop/release.json", data)
+                signature = read("/desktop/release.json.sig")
+                if signature is not None:
+                    if not re.fullmatch(rb"[A-Za-z0-9+/=]{1,100}\s*", signature):
+                        raise ValueError("desktop release signature is malformed")
+                    save("desktop/release.json.sig", signature)
         receipt = {"origin": base, "metadata": metadata}
         check_receipt(receipt)
         # Replace only the untouched channel, never the channel being published.
@@ -461,6 +466,11 @@ def verify_desktop(base, public):
         raise ValueError("live desktop VERSION differs from candidate")
     if release.decode("utf-8", "replace").strip() != manifest["version"]:
         raise ValueError("live desktop VERSION differs from the manifest")
+    expected_sig = public / "desktop/release.json.sig"
+    if expected_sig.exists():
+        actual_sig = fetch(base, "/desktop/release.json.sig")
+        if actual_sig != expected_sig.read_bytes():
+            raise ValueError("live desktop manifest signature differs from candidate")
 
 
 def main():

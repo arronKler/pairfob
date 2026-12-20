@@ -63,6 +63,7 @@ export class DaemonRoom {
       },
       legacyHeartbeat: env.LEGACY_DAEMON_HEARTBEAT === "1"
         ? enabled => heartbeatHint(ctx.storage, enabled) : undefined,
+      waitUntil: (promise) => ctx.waitUntil(promise),
     });
     ctx.blockConcurrencyWhile(async () => {
       this.core.coldStart();

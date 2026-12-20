@@ -327,9 +327,29 @@ class Publication(unittest.TestCase):
         for path in (self.public / "desktop").iterdir():
             self.live["/desktop/" + path.name] = path.read_bytes()
         channel.verify_desktop(self.origin, self.public)
+        sig = b"QUFB" * 16 + b"\n"
+        (self.public / "desktop/release.json.sig").write_bytes(sig)
+        self.live["/desktop/release.json.sig"] = sig
+        channel.verify_desktop(self.origin, self.public)
+        self.live["/desktop/release.json.sig"] = b"QkJC" * 16 + b"\n"
+        with self.assertRaisesRegex(ValueError, "signature differs"):
+            channel.verify_desktop(self.origin, self.public)
+        self.live["/desktop/release.json.sig"] = sig
         self.live["/desktop/pairfob-desktop-darwin-arm64"] = b"tampered"
         with self.assertRaisesRegex(ValueError, "mismatch"):
             channel.verify_desktop(self.origin, self.public)
+
+    def test_desktop_preservation_keeps_the_manifest_signature(self):
+        self.desktop()
+        signature = b"QUFB" * 16 + b"\n"
+        self.live["/desktop/release.json.sig"] = signature
+        self.preserve("desktop")
+        self.assertEqual((self.public / "desktop/release.json.sig").read_bytes(), signature)
+        channel.check_receipt(json.loads(self.receipt.read_text()))
+
+        self.live["/desktop/release.json.sig"] = b"not valid base64!"
+        with self.assertRaisesRegex(ValueError, "malformed"):
+            self.preserve("desktop")
 
 
 if __name__ == "__main__":

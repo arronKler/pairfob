@@ -55,6 +55,8 @@ check_scripts() { bun test --isolate --parallel scripts/*.test.ts --timeout 1200
 start_check "shell syntax" check_shell_syntax
 start_check "download channel tests" python3 scripts/download-channel.test.py
 start_check "android provenance tests" python3 scripts/android-provenance.test.py
+start_check "mac recovery configure tests" python3 -m unittest discover -s scripts/mac-recovery -p "test_*.py"
+start_check "desktop latency observer tests" bun test scripts/desktop-latency/observer.test.mjs
 start_check "source size" bash "$ROOT/scripts/check-source-size.sh"
 start_check "proto JSON" jq empty proto/pairfob-vectors.json proto/pgp-words.json proto/rpc.schema.json
 start_check "public registry" check_registry

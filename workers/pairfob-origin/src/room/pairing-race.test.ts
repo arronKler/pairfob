@@ -166,4 +166,74 @@ describe("PAIR_OPEN serialization", () => {
     expect(h.store.loadSlot()?.pair_ref).toBe(pairRef);
     expect(h.store.loadSlot()!.deadline).toBeGreaterThan(h.clock.t);
   });
+
+  test("disconnect during replacement PAIR_OPEN does not resurrect the prior slot", async () => {
+    const { h, daemon } = await registeredRoom();
+    const index = new IndexCore(new Map(), () => h.clock.t);
+    h.core.deps.index = {
+      lookup: async (loc) => index.lookup(loc),
+      insert: async (row) => index.insert(row),
+      remove: async (loc, owner) => index.remove(loc, owner),
+    };
+
+    const firstRef = "66".repeat(16);
+    await onMessage(h.core, daemon, pairOpen(h.core.daemonId, firstRef));
+    const firstSlot = h.store.loadSlot()!;
+    expect(index.lookup(firstSlot.pair_loc)).not.toBeNull();
+
+    let insertedLoc = "";
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    h.core.deps.index = {
+      lookup: async (loc) => index.lookup(loc),
+      insert: async (row) => {
+        await gate;
+        insertedLoc = row.pair_loc;
+        return index.insert(row);
+      },
+      remove: async (loc, owner) => index.remove(loc, owner),
+    };
+
+    const replacement = onMessage(h.core, daemon, pairOpen(h.core.daemonId, "77".repeat(16)));
+    await Promise.resolve();
+    h.core.onClose(daemon);
+    release();
+    await replacement;
+
+    expect(h.store.loadSlot()).toBeNull();
+    expect(index.lookup(firstSlot.pair_loc)).toBeNull();
+    expect(index.lookup(insertedLoc)).toBeNull();
+    expect(h.store.listAlarms()).toEqual([]);
+  });
+
+  test("replacement PAIR_OPEN deletes the old slot's pair_ttl alarm", async () => {
+    const { h, daemon } = await registeredRoom();
+    const firstRef = "88".repeat(16);
+    const secondRef = "99".repeat(16);
+    await onMessage(h.core, daemon, pairOpen(h.core.daemonId, firstRef));
+    h.tick(1_000);
+    await onMessage(h.core, daemon, pairOpen(h.core.daemonId, secondRef));
+
+    expect(h.store.listAlarms()).toEqual([
+      expect.objectContaining({ kind: "pair_ttl", ref: secondRef }),
+    ]);
+  });
+
+  test("failed index insert cleans up the pending pair_ttl alarm", async () => {
+    const { h, daemon } = await registeredRoom();
+    const pairRef = "aa".repeat(16);
+    h.core.deps.index = {
+      lookup: async () => null,
+      insert: async () => "fail",
+      remove: async () => {},
+    };
+
+    await onMessage(h.core, daemon, pairOpen(h.core.daemonId, pairRef));
+
+    expect(h.store.loadSlot()).toBeNull();
+    expect(h.store.listAlarms()).toEqual([]);
+    expect(await h.store.getAlarm()).toBeNull();
+  });
 });

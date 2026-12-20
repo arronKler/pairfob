@@ -53,6 +53,8 @@ Cloudflare account Wrangler is logged in to.
   --database-id ID   Reuse an existing D1 database instead of creating one
   --state-dir DIR    Where the generated config and secrets live
                      (default .dev/selfhost/<name>)
+  --ice-servers VAL  Optional STUN-only servers (comma-separated stun:/stuns:
+                     URLs or JSON array) for /api/config
   --skip-build       Use the existing pwa/dist build
   --no-smoke         Skip the post-deploy health and app checks
   --rotate-secrets   Generate a new operator token and IP hash pepper
@@ -223,7 +225,7 @@ function applyMigrations(wrangler: string, configPath: string): void {
 function deployWorker(wrangler: string, configPath: string, secretsPath: string): string {
   console.log("selfhost: deploying the Worker");
   const result = run(
-    [wrangler, "deploy", "--config", configPath, "--secrets-file", secretsPath],
+    [wrangler, "deploy", "--config", configPath, "--secrets-file", secretsPath, "--keep-vars"],
     { cwd: ORIGIN_DIR, capture: true },
   );
   if (result.status !== 0) {
@@ -321,6 +323,7 @@ export async function deploySelfhost(options: SelfhostOptions): Promise<void> {
       migrationsDir: MIGRATIONS_DIR,
       assetsDir,
       domain: options.domain,
+      iceServers: options.iceServers,
       build: buildVersion(),
     });
     writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`);

@@ -55,7 +55,7 @@ step() {
 
 check_fmt() {
   local unformatted
-  unformatted="$(gofmt -l ./cmd ./internal)"
+  unformatted="$(gofmt -l ./cmd ./internal ./scripts/desktop-latency)"
   if [[ -n "$unformatted" ]]; then
     echo "gofmt required:" >&2
     echo "$unformatted" >&2

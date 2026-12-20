@@ -93,7 +93,6 @@ export class RoomCore {
 
   deleteBind(routeId: string): void {
     this.routes.delete(routeId);
-    this.store.deleteBind(routeId);
   }
 
   rebuildMaps(): void {
@@ -140,12 +139,6 @@ export class RoomCore {
   }
 
   harvestControl(): void {
-    const live = new Set<string>();
-    for (const ws of this.sockets()) {
-      const a = this.att(ws);
-      if (a?.route_id) live.add(a.route_id);
-    }
-    this.store.deleteGhostBinds(live);
     const meta = this.store.loadMeta();
     if (meta) {
       this.enrolled = true;
@@ -157,7 +150,7 @@ export class RoomCore {
   enroll(body: { reconnect_hash: string; grant_id: string }): { ok: boolean } {
     const existing = this.store.loadMeta();
     if (existing) {
-      if (existing.reconnect_hash === body.reconnect_hash && existing.grant_id === body.grant_id) {
+      if (timingSafeEqual(existing.reconnect_hash, body.reconnect_hash) && existing.grant_id === body.grant_id) {
         this.enrolled = true;
         this.reconnectHash = existing.reconnect_hash;
         this.grantId = existing.grant_id;
@@ -215,7 +208,11 @@ export class RoomCore {
       notifications.close(ws, 1000, "kicked");
     }
     this.daemon = null;
-    notifications.finish();
+    try {
+      notifications.finish();
+    } finally {
+      this.runBackground(syncHeapAlarm(this));
+    }
   }
 
   async issueTicket(pairLoc: string): Promise<{ ok: true; pair_ticket: string; pair_ref: string } | { ok: false }> {
@@ -271,12 +268,21 @@ export class RoomCore {
     if (!pending) notifications.finish();
   }
 
+  private runBackground(promise: Promise<unknown>): void {
+    if (this.deps.waitUntil) {
+      this.deps.waitUntil(promise);
+    } else {
+      void promise.catch(() => {});
+    }
+  }
+
   private discardPairSlot(): void {
     const slot = this.store.loadSlot();
     if (!slot) return;
     this.store.deleteSlot();
     this.store.deleteAlarmsByKindRef("pair_ttl", slot.pair_ref);
-    void this.index()?.remove(slot.pair_loc, { daemon_id: this.daemonId, pair_ref: slot.pair_ref });
+    const removal = this.index()?.remove(slot.pair_loc, { daemon_id: this.daemonId, pair_ref: slot.pair_ref });
+    if (removal) this.runBackground(removal);
   }
 
   notifyReplaced(): void {
@@ -331,7 +337,7 @@ export class RoomCore {
     if (!notifications) sends.finish();
   }
 
-  private releaseBind(ws: RoomSocket, att: Attachment): void {
+  releaseBind(ws: RoomSocket, att: Attachment): void {
     if (!att.route_id) return;
     if (att.kind === "pairing") {
       this.store.deleteAlarmsByKindRef("pair_first_15s", att.route_id);

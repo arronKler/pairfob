@@ -102,6 +102,42 @@ describe("worker /v2/ws", () => {
     expect(res.status).toBe(400);
     expect(rooms.fetchLog).toEqual([]);
   });
+
+  test("rejects POST /v2/ws with Upgrade and plain GET /v2/ws before D1 or Room", async () => {
+    const { env, rooms } = seededEnv();
+    let d1Reads = 0;
+    const origPrepare = env.DB.prepare.bind(env.DB);
+    env.DB.prepare = (q: string) => {
+      d1Reads++;
+      return origPrepare(q);
+    };
+
+    const postUpgrade = await handleFetch(
+      new Request(`https://pairfob.com/v2/ws?role=client&daemon_id=${DAEMON_ID}`, {
+        method: "POST",
+        headers: {
+          Upgrade: "websocket",
+          "Sec-WebSocket-Protocol": "pairfob.v2",
+          Origin: "https://pairfob.com",
+        },
+      }),
+      env,
+    );
+    expect(postUpgrade.status).toBe(405);
+
+    const plainGet = await handleFetch(
+      new Request(`https://pairfob.com/v2/ws?role=client&daemon_id=${DAEMON_ID}`, {
+        headers: {
+          "Sec-WebSocket-Protocol": "pairfob.v2",
+          Origin: "https://pairfob.com",
+        },
+      }),
+      env,
+    );
+    expect(plainGet.status).toBe(426);
+    expect(d1Reads).toBe(0);
+    expect(rooms.fetchLog).toEqual([]);
+  });
 });
 
 describe("worker /v2/ws session budget", () => {
@@ -164,9 +200,33 @@ describe("worker /v2/ws session budget", () => {
 
     const ticket = "ab".repeat(16);
     const withTicket = await handleFetch(upgradeReq("client", IP_A, `&pair_ticket=${ticket}`), env);
-    // The unknown ticket is rejected by the Room, not by the Worker budget.
+    // The unknown ticket is rejected by the Room, not by the Worker session budget.
     expect(withTicket.status).toBe(404);
     expect(await withTicket.json()).toEqual(UNPAIRED_BODY);
     expect(rooms.fetchLog.length).toBe(n + 1);
+  });
+
+  test("ticket-bearing client upgrades are per-IP rate-limited before D1 and Room", async () => {
+    const { env, rooms } = seededEnv();
+    let d1Reads = 0;
+    const origPrepare = env.DB.prepare.bind(env.DB);
+    env.DB.prepare = (q: string) => {
+      d1Reads++;
+      return origPrepare(q);
+    };
+
+    const n = LIMITS.ticketUpgradeIP.n;
+    for (let i = 0; i < n; i++) {
+      const res = await handleFetch(upgradeReq("client", IP_A, `&pair_ticket=fake-${i}`), env);
+      expect(res.status).toBe(404);
+    }
+    expect(d1Reads).toBe(n);
+    expect(rooms.fetchLog.length).toBe(n);
+
+    const limited = await handleFetch(upgradeReq("client", IP_A, "&pair_ticket=fake-over"), env);
+    expect(limited.status).toBe(429);
+    expect(await limited.json()).toEqual({ ok: false, error: { code: "rate_limited" } });
+    expect(d1Reads).toBe(n);
+    expect(rooms.fetchLog.length).toBe(n);
   });
 });

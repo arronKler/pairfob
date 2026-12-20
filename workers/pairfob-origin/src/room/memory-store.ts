@@ -1,4 +1,4 @@
-import type { AlarmKind, AlarmRow, BindRow, MetaRow, PairSlot, RoomStore, StoreStats, TicketRow } from "./types.ts";
+import type { AlarmKind, AlarmRow, MetaRow, PairSlot, RoomStore, StoreStats, TicketRow } from "./types.ts";
 
 export class MemoryStore implements RoomStore {
   readonly stats: StoreStats = { sql: 0, getAlarm: 0, setAlarm: 0, deleteAlarm: 0 };
@@ -8,7 +8,6 @@ export class MemoryStore implements RoomStore {
   private tickets = new Map<string, TicketRow>();
   private alarms: AlarmRow[] = [];
   private nextAlarmId = 1;
-  private binds = new Map<string, BindRow>();
   private schemed = false;
 
   private sql(): void {
@@ -136,26 +135,6 @@ export class MemoryStore implements RoomStore {
     return this.alarms.filter((a) => a.at <= now)
       .sort((a, b) => a.at - b.at || (a.id ?? 0) - (b.id ?? 0))
       .slice(0, 128).map((a) => ({ ...a }));
-  }
-
-  upsertBind(row: BindRow): void {
-    this.sql();
-    this.binds.set(row.route_id, { ...row });
-  }
-
-  deleteBind(routeId: string): void {
-    this.sql();
-    this.binds.delete(routeId);
-  }
-
-  listBinds(): BindRow[] {
-    this.sql();
-    return [...this.binds.values()].map((b) => ({ ...b }));
-  }
-
-  deleteGhostBinds(liveRouteIds: Set<string>): void {
-    this.sql();
-    for (const k of this.binds.keys()) if (!liveRouteIds.has(k)) this.binds.delete(k);
   }
 
   /** Test helper: skip schema flag so we can inspect whether ensureSchema ran. */

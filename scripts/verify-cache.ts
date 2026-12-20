@@ -17,7 +17,15 @@ const SKIP = new Set(["node_modules", "dist", "coverage", ".git", ".cache", ".vi
 
 /** The complete input set for each part a gate may reuse. */
 const INPUTS: Record<string, string[]> = {
-  "pwa-tests": ["pwa", "proto", "scripts/pwa-test-shard.ts", "scripts/pwa-test-timings.json", ".bun-version"],
+  "pwa-tests": [
+    "pwa",
+    "proto",
+    "scripts/pwa-test-shard.ts",
+    "scripts/pwa-test-timings.json",
+    "scripts/terminal-browser-benchmark.ts",
+    "scripts/verify-cache.ts",
+    ".bun-version",
+  ],
 };
 
 /** Environment a test can observe; an export changes the key. */

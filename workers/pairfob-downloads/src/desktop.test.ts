@@ -3,6 +3,7 @@ import worker from "./index";
 
 const files = [
   ["release.json", "application/json; charset=utf-8"],
+  ["release.json.sig", "text/plain; charset=utf-8"],
   ["VERSION", "text/plain; charset=utf-8"],
   ["SHA256SUMS", "text/plain; charset=utf-8"],
   ["pairfob-desktop-darwin-amd64", "application/octet-stream"],
