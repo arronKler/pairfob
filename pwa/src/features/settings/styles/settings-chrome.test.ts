@@ -29,12 +29,12 @@ describe("the settings family's back bar", () => {
     expect(phone).toMatch(/margin:\s*calc\(-14px - var\(--safe-top\)\) -18px 0/);
     expect(phone).toMatch(/padding:\s*calc\(14px \+ var\(--safe-top\)\) 18px 0/);
     expect(declared(".page")).toMatch(/padding:\s*calc\(var\(--safe-top\) \+ 14px\) 18px/);
-    // The desk column scrolls inside 22px of padding, which a sticky offset is measured within.
+    // The desk column scrolls inside 22px + safe-top of padding, which a sticky offset is measured within.
     const desk = declared(".main-settings .topbar");
-    expect(desk).toMatch(/top:\s*-22px/);
-    expect(desk).toMatch(/margin-top:\s*-22px/);
-    expect(desk).toMatch(/padding-top:\s*22px/);
-    expect(declared(".main-settings")).toMatch(/padding:\s*22px 26px/);
+    expect(desk).toMatch(/top:\s*calc\(-22px - var\(--safe-top, 0px\)\)/);
+    expect(desk).toMatch(/margin-top:\s*calc\(-22px - var\(--safe-top, 0px\)\)/);
+    expect(desk).toMatch(/padding-top:\s*calc\(22px \+ var\(--safe-top, 0px\)\)/);
+    expect(declared(".main-settings")).toMatch(/padding:\s*calc\(22px \+ var\(--safe-top, 0px\)\) 26px calc\(40px \+ env\(safe-area-inset-bottom, 0px\)\)/);
   });
 
   test("its title is one line that ends in an ellipsis", () => {

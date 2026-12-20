@@ -95,4 +95,12 @@ describe('opt-in chat file references', () => {
     expect(links('<a href="https://example.com" data-file-ref="/tmp/secret.txt">x</a>')).toEqual([]);
     expect(renderMarkdown('`src/app.ts` [Local](src/app.ts)')).not.toContain('data-file-ref');
   });
+  test('code and pre classes are restricted to language-* tokens', () => {
+    const html = renderMarkdown('<pre class="modal evil language-ts"><code class="sr-only language-TypeScript_2+1">const x = 1;</code></pre>');
+    expect(html).toContain('class="language-ts"');
+    expect(html).toContain('class="language-TypeScript_2+1"');
+    expect(html).not.toContain('modal');
+    expect(html).not.toContain('evil');
+    expect(html).not.toContain('sr-only');
+  });
 });

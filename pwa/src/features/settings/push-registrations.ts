@@ -36,16 +36,24 @@ function activated(registration: ServiceWorkerRegistration): Promise<ServiceWork
   const worker = registration.installing ?? registration.waiting;
   if (!worker) return Promise.reject(new Error("push worker missing"));
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error("push worker did not activate")), ACTIVATION_TIMEOUT_MS);
-    worker.addEventListener("statechange", () => {
+    const cleanup = () => {
+      clearTimeout(timer);
+      worker.removeEventListener?.("statechange", onStateChange);
+    };
+    const onStateChange = () => {
       if (worker.state === "activated") {
-        clearTimeout(timer);
+        cleanup();
         resolve(registration);
       } else if (worker.state === "redundant") {
-        clearTimeout(timer);
+        cleanup();
         reject(new Error("push worker became redundant"));
       }
-    });
+    };
+    const timer = setTimeout(() => {
+      cleanup();
+      reject(new Error("push worker did not activate"));
+    }, ACTIVATION_TIMEOUT_MS);
+    worker.addEventListener("statechange", onStateChange);
   });
 }
 

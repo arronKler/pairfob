@@ -1,4 +1,4 @@
-import { bindDesktop } from "./remote-desktop";
+import { SessionDesktopBinding } from "./session-desktop.ts";
 import { terminalLateCleanup } from "./terminal-late";
 import { WorkspaceDownloadRPC } from "./workspace-download-rpc";
 import { WorkspaceMediaRPC } from "./workspace-media-rpc";
@@ -91,6 +91,7 @@ import {
 } from "./workspace-media.ts";
 import { TransportSwitchBarrier, type TransportSwitchLease } from "./transport-switch.ts";
 import {
+  evaluateUploadReadiness,
   isUploadMutation,
   UploadReadinessGate,
   UPLOAD_READINESS_MAX_CONCURRENT_WAITS,
@@ -253,7 +254,13 @@ class ReconnectingSession implements LiveSession {
     }
   }
 
-  desktop = () => bindDesktop(() => this.checking || this.transportSwitch.wait() ? null : this.transport);
+  private readonly desktopBinding = new SessionDesktopBinding();
+
+  desktop = () => this.desktopBinding.bind({
+    transport: () => this.transport,
+    checking: () => this.checking,
+    switching: () => Boolean(this.transportSwitch.wait()),
+  });
 
   isConnected = (): boolean => this.transport !== null && !this.checking;
   isChecking = (): boolean => this.checking && !this.stopped;
@@ -561,38 +568,15 @@ class ReconnectingSession implements LiveSession {
     return trackMutationDelivery((markSent) => transport.rpc(op, params, MUTATION_RPC_TIMEOUT_MS, markSent));
   }
 
-  /**
-   * Whether a paused upload mutation may dispatch on its captured epoch.
-   * null: still checking the same epoch (keep waiting); Error: the unsent
-   * mutation must be rejected; ok: the exact same transport is live again.
-   */
-  private uploadReadinessVerdict(captured: { transport: SessionTransport | null; generation: number }, requireDirect: boolean):
-    { ok: true; transport: SessionTransport } | { ok: false; error: ProtocolError } | null {
-    if (this.stopped) {
-      return { ok: false, error: new ProtocolError("disconnected", "会话已关闭，本次上传操作未发送") };
-    }
-    if (!this.networkAvailable) {
-      return { ok: false, error: new ProtocolError("disconnected", "手机网络已断开，本次上传操作未发送；网络恢复后可继续") };
-    }
-    if (pageHidden()) {
-      return { ok: false, error: new ProtocolError("disconnected", "页面已隐藏，连接暂停，本次上传操作未发送；返回页面后可继续") };
-    }
-    // Any begin of a switch invalidates the wait, including a failed switch
-    // that ends with the identical transport object; an active barrier is the
-    // same case one tick earlier.
-    if (this.switchGeneration !== captured.generation || this.transportSwitch.wait()) {
-      return { ok: false, error: new ProtocolError("disconnected", "连接正在切换，本次上传操作未发送；请刷新确认后继续") };
-    }
-    if (captured.transport === null || this.transport !== captured.transport) {
-      return { ok: false, error: new ProtocolError("disconnected", "连接已恢复到新的会话，本次上传操作未发送；请刷新确认后继续") };
-    }
-    // Status and cancellation remain available for reconciliation/cleanup.
-    // Begin, file bytes and commit must never use the relay.
-    if (requireDirect && captured.transport.kind !== "p2p") {
-      return { ok: false, error: new ProtocolError("disconnected", "文件上传仅支持 P2P 直连；请在设置中切换到 P2P，连接成功后手动重试或续传") };
-    }
-    if (this.checking) return null;
-    return { ok: true, transport: captured.transport };
+  private uploadReadinessVerdict(captured: { transport: SessionTransport | null; generation: number }, requireDirect: boolean) {
+    return evaluateUploadReadiness(captured, requireDirect, {
+      stopped: this.stopped,
+      networkAvailable: this.networkAvailable,
+      checking: this.checking,
+      switching: Boolean(this.transportSwitch.wait()),
+      switchGeneration: this.switchGeneration,
+      transport: this.transport,
+    });
   }
 
   private async terminalRPC(op: string, unscoped: unknown): Promise<unknown> {

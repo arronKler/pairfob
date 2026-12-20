@@ -117,3 +117,13 @@ test("the switch says which document it previews, in the reader's language", asy
   expect(switches().map((button) => button.textContent)).toEqual(["Preview", "Source"]);
   expect(all(".workspace-preview-width").length).toBe(0);
 });
+
+test("clicking an outside-root file reference calls preventDefault before returning", async () => {
+  renderReact(<View />); await settle();
+  act(() => { switches()[0]!.click(); });
+  const link = query<HTMLAnchorElement>('.workspace-markdown a[data-file-ref="internal/mux/hub.go"]')!;
+  link.setAttribute("data-file-ref", "/outside/secret.txt");
+  const event = new MouseEvent("click", { bubbles: true, cancelable: true });
+  act(() => { link.dispatchEvent(event); });
+  expect(event.defaultPrevented).toBe(true);
+});

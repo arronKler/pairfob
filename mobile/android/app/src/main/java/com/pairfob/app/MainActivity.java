@@ -3,8 +3,8 @@ package com.pairfob.app;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.os.Bundle;
-import android.view.View;
 import android.webkit.WebView;
+import androidx.activity.EdgeToEdge;
 import androidx.activity.OnBackPressedCallback;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
@@ -15,6 +15,7 @@ import com.getcapacitor.BridgeActivity;
 public class MainActivity extends BridgeActivity {
 
     private NotifyBridge notifyBridge;
+    private boolean lightSystemBars = false;
     private final ActivityResultLauncher<String> notificationPermission =
         registerForActivityResult(new ActivityResultContracts.RequestPermission(), granted -> {
             if (notifyBridge != null) notifyBridge.onPermissionResult(granted);
@@ -31,7 +32,8 @@ public class MainActivity extends BridgeActivity {
                 WebView.setWebContentsDebuggingEnabled(true);
             }
             new UpdateBridge(this, view).install();
-            notifyBridge = new NotifyBridge(this, view, notificationPermission);
+            new DownloadBridge(this, view).install();
+            notifyBridge = new NotifyBridge(this, view, notificationPermission, this::setSystemBarsLight);
             notifyBridge.install();
             deliverLaunchTap();
         }
@@ -60,6 +62,7 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        EdgeToEdge.enable(this);
         super.onCreate(savedInstanceState);
         applySystemBars();
         // The splash hand-off can reapply the light-bar style after onCreate.
@@ -97,13 +100,18 @@ public class MainActivity extends BridgeActivity {
         super.onPause();
     }
 
+    private void setSystemBarsLight(boolean light) {
+        runOnUiThread(() -> {
+            lightSystemBars = light;
+            applySystemBars();
+        });
+    }
+
     private void applySystemBars() {
         WindowInsetsControllerCompat bars = WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
-        bars.setAppearanceLightStatusBars(false);
-        bars.setAppearanceLightNavigationBars(false);
-        getWindow().getDecorView().setSystemUiVisibility(
-            getWindow().getDecorView().getSystemUiVisibility() & ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
-        getWindow().setStatusBarColor(0xFF0A0C10);
-        getWindow().setNavigationBarColor(0xFF0A0C10);
+        if (bars != null) {
+            bars.setAppearanceLightStatusBars(lightSystemBars);
+            bars.setAppearanceLightNavigationBars(lightSystemBars);
+        }
     }
 }

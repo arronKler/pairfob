@@ -497,7 +497,7 @@ html[data-kb="open"] .rail-nav { display: none; }
   /* The ground a row is drawn on, for what lies over its trailing edge. The
      same grounds as the rules that paint the row, in the order they win. */
   .rail .card { --row-ground: var(--bg); }
-  .rail .card.in-board { --row-ground: #141b26; }
+  .rail .card.in-board { --row-ground: var(--in-board-ground); }
   .rail .card:hover { --row-ground: var(--surface); }
   .rail .card.is-blocked { --row-ground: var(--blocked-ground); }
   .rail .card.in-board.is-blocked { --row-ground: var(--blocked-ground-2); }
@@ -591,7 +591,7 @@ html[data-kb="open"] .rail-nav { display: none; }
   .rail .card:has(:focus-visible) .card-side,
   .rail .card:has([data-popover-open]) .card-side { opacity: 0; }
 
-  .rail-nav { padding-block: 6px; }
+  .rail-nav { padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px)); }
   .rail-nav-item { min-height: 32px; }
   .rail-nav-item:hover { background: var(--surface); color: var(--ink); }
 }

@@ -84,6 +84,15 @@ describe("shipped user notices", () => {
     expect(dumped).not.toContain("daemon websocket");
   });
 
+  test("app_load_failed, bad_response, and invalid_response map to friendly copy", () => {
+    expect(messageOf(new ProtocolError("app_load_failed", "raw"))).toBe(FRIENDLY_ERROR.app_load_failed);
+    expect(FRIENDLY_ERROR.app_load_failed).not.toBe(genericNotice());
+    expect(messageOf(new ProtocolError("bad_response", "raw"))).toBe(FRIENDLY_ERROR.bad_message);
+    expect(messageOf(new ProtocolError("invalid_response", "raw"))).toBe(FRIENDLY_ERROR.bad_message);
+    expect(noticeFor("bad_response")).toBe(FRIENDLY_ERROR.bad_message);
+    expect(noticeFor("invalid_response")).toBe(FRIENDLY_ERROR.bad_message);
+  });
+
   test("messageOf uses the shipped table and never Error.Error()", () => {
     expect(messageOf(new ProtocolError("daemon_offline", "daemon websocket gone"))).toBe(FRIENDLY_ERROR.daemon_offline);
     expect(FRIENDLY_ERROR.daemon_offline).toContain("合盖");

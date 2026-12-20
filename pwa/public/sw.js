@@ -236,6 +236,7 @@ function downloadStreamResponse(url, routeAt = url.pathname.indexOf(DOWNLOAD_ROU
   let pending = null;
   let finished = false;
   let timer = null;
+  let received = 0;
   const close = () => {
     if (finished) return;
     finished = true;
@@ -266,6 +267,14 @@ function downloadStreamResponse(url, routeAt = url.pathname.indexOf(DOWNLOAD_ROU
       if (!(bytes instanceof Uint8Array)) {
         waiting.reject(new Error("invalid download chunk"));
         try { waiting.controller.error(new Error("invalid download chunk")); } catch { /* already closed */ }
+        close();
+        return;
+      }
+      received += bytes.byteLength;
+      if (received > size || (data.eof && received !== size)) {
+        const sizeError = new Error("download size mismatch");
+        waiting.reject(sizeError);
+        try { waiting.controller.error(sizeError); } catch { /* already closed */ }
         close();
         return;
       }
@@ -489,13 +498,15 @@ self.addEventListener("notificationclick", (event) => {
   event.waitUntil((async () => {
     try {
       const clients = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
-      note("notify_sw_clients", { usable_count: clients.filter(client => {
+      const isAppClient = (client) => {
         const url = new URL(client.url);
-        return url.origin === self.location.origin && url.pathname === "/pair" && "focus" in client;
-      }).length, stored_count: clients.length });
+        return url.origin === self.location.origin
+          && ["/pair", "/pair/", "/pair.html", "/"].includes(url.pathname)
+          && "focus" in client;
+      };
+      note("notify_sw_clients", { usable_count: clients.filter(isAppClient).length, stored_count: clients.length });
       for (const client of clients) {
-        const url = new URL(client.url);
-        if (url.origin !== self.location.origin || url.pathname !== "/pair" || !("focus" in client)) continue;
+        if (!isAppClient(client)) continue;
         note("notify_sw_selected", { hidden: client.visibilityState === "hidden" });
         const delivered = deliverNotification(client, target, note);
         deliveries.push(delivered);

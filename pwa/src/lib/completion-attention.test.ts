@@ -126,4 +126,14 @@ describe("completion attention", () => {
     const unchanged = [agent("p4", "idle")];
     expect(restoreUnseenCompletions(unchanged, statuses, { p4: true })).toBe(unchanged);
   });
+
+  test("evicts all excess receipts over receiptLimit so newest receipts survive reload", () => {
+    const bloated: Record<string, true> = {};
+    for (let i = 0; i < 520; i++) bloated[`old-${i}`] = true;
+    const next = markCompletionSeen(bloated, { newest: "done" }, "newest");
+    expect(Object.keys(next).length).toBeLessThanOrEqual(512);
+    expect(next.newest).toBe(true);
+    const reloaded = parseSeenCompletions(JSON.stringify(next));
+    expect(reloaded.newest).toBe(true);
+  });
 });

@@ -25,15 +25,15 @@
 
   dialog.modal.pane-menu-sheet:where(:not(.popover, .desk-form)) {
     margin-bottom: var(--kb, 0px);
-    max-height: calc(var(--vv-height, 100dvh) - 12px);
+    max-height: calc(var(--vv-height, 100dvh) - var(--safe-top, 0px) - 12px);
   }
 
   dialog.modal.pane-menu-sheet:where(:not(.popover, .desk-form)) > form {
-    max-height: min(82dvh, calc(var(--vv-height, 100dvh) - 12px));
+    max-height: min(82dvh, calc(var(--vv-height, 100dvh) - var(--safe-top, 0px) - 12px));
   }
 
   dialog.modal.pane-menu-sheet:where(:not(.popover, .desk-form)):has(.pane-page.is-tall) > form,
-  html[data-kb="open"] dialog.modal.pane-menu-sheet:where(:not(.popover, .desk-form)) > form { max-height: min(92dvh, calc(var(--vv-height, 100dvh) - 12px)); }
+  html[data-kb="open"] dialog.modal.pane-menu-sheet:where(:not(.popover, .desk-form)) > form { max-height: min(92dvh, calc(var(--vv-height, 100dvh) - var(--safe-top, 0px) - 12px)); }
 }
 
 /* A field scrolled into view clears the sticky footer below it. */

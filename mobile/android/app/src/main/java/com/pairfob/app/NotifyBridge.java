@@ -1,6 +1,7 @@
 package com.pairfob.app;
 
 import android.Manifest;
+import android.app.Activity;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
@@ -13,6 +14,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.webkit.WebView;
 import androidx.activity.result.ActivityResultLauncher;
+import androidx.core.app.ActivityCompat;
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
 import androidx.core.content.ContextCompat;
@@ -31,30 +33,43 @@ final class NotifyBridge {
     static final String CHANNEL_AGENTS = "pairfob-agents";
     private static final String LOG_TAG = "PairfobNotify";
     private static final String PREFS = "pairfob.notify";
-    private static final String PREF_ASKED = "asked";
+    private static final String PREF_DENIALS = "denials";
     private static final String PREF_SYNC = "sync";
     private static final int NOTIFICATION_ID = 0;
     private static final long PERMISSION_TIMEOUT_MS = 60_000;
 
+    interface ThemeListener {
+        void onTheme(boolean light);
+    }
+
     private final Context context;
+    private final Activity activity;
     private final WebView view;
     private final ActivityResultLauncher<String> permissionLauncher;
+    private final ThemeListener themeListener;
     private final boolean debug;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private JavaScriptReplyProxy proxy;
     private String pendingTap;
     private PendingPermission pendingPermission;
 
-    NotifyBridge(Context context, WebView view, ActivityResultLauncher<String> permissionLauncher) {
+    NotifyBridge(
+        Context context,
+        WebView view,
+        ActivityResultLauncher<String> permissionLauncher,
+        ThemeListener themeListener
+    ) {
         this.context = context;
+        this.activity = context instanceof Activity ? (Activity) context : null;
         this.view = view;
         this.permissionLauncher = permissionLauncher;
+        this.themeListener = themeListener;
         debug = (context.getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
     }
 
     /** The offscreen sync page: it reads status but never asks for a permission. */
     NotifyBridge(Context context, WebView view) {
-        this(context, view, null);
+        this(context, view, null, null);
     }
 
     void install() {
@@ -76,6 +91,13 @@ final class NotifyBridge {
             String data = message.getData();
             if (data == null || data.length() > 4096) return;
             JSONObject request = new JSONObject(data);
+            if ("theme".equals(request.optString("method"))) {
+                String theme = request.optString("theme");
+                if (("light".equals(theme) || "dark".equals(theme)) && themeListener != null) {
+                    themeListener.onTheme("light".equals(theme));
+                }
+                return;
+            }
             id = request.getString("id");
             if (!id.matches("[0-9]{1,16}")) return;
             switch (request.getString("method")) {
@@ -140,7 +162,6 @@ final class NotifyBridge {
             respond(reply, id, false, "permission prompt unavailable");
             return;
         }
-        markAsked();
         PendingPermission request = new PendingPermission(reply, id);
         request.timeout = () -> {
             if (pendingPermission != request) return;
@@ -161,6 +182,14 @@ final class NotifyBridge {
     }
 
     void onPermissionResult(boolean granted) {
+        if (granted) {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putInt(PREF_DENIALS, 0).apply();
+        } else {
+            int next = denials() + 1;
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putInt(PREF_DENIALS, next).apply();
+        }
         PendingPermission request = pendingPermission;
         if (request == null) return;
         pendingPermission = null;
@@ -270,7 +299,11 @@ final class NotifyBridge {
         if (Build.VERSION.SDK_INT >= 33
                 && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
                     != PackageManager.PERMISSION_GRANTED) {
-            return asked() ? "denied" : "prompt";
+            if (activity != null && ActivityCompat.shouldShowRequestPermissionRationale(
+                    activity, Manifest.permission.POST_NOTIFICATIONS)) {
+                return "prompt";
+            }
+            return denials() >= 2 ? "denied" : "prompt";
         }
         // Below API 33, and after a grant, the app-wide switch still wins.
         return NotificationManagerCompat.from(context).areNotificationsEnabled() ? "granted" : "denied";
@@ -280,14 +313,9 @@ final class NotifyBridge {
         return "granted".equals(permissionState());
     }
 
-    private boolean asked() {
+    private int denials() {
         return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getBoolean(PREF_ASKED, false);
-    }
-
-    private void markAsked() {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putBoolean(PREF_ASKED, true).apply();
+            .getInt(PREF_DENIALS, 0);
     }
 
     private static JSONObject permissionValue(String state) {

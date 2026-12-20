@@ -14,6 +14,49 @@
 // epoch; the session re-checks transport identity and switch generation
 // synchronously before and after waiting.
 import { ProtocolError } from "./errors.ts";
+import { pageHidden } from "./page-activity.ts";
+import type { SessionTransport } from "./session-transport.ts";
+
+export type UploadReadinessState = {
+  stopped: boolean;
+  networkAvailable: boolean;
+  checking: boolean;
+  switching: boolean;
+  switchGeneration: number;
+  transport: SessionTransport | null;
+};
+
+/**
+ * Whether a paused upload mutation may dispatch on its captured epoch.
+ * null: still checking the same epoch (keep waiting); Error: the unsent
+ * mutation must be rejected; ok: the exact same transport is live again.
+ */
+export function evaluateUploadReadiness(
+  captured: { transport: SessionTransport | null; generation: number },
+  requireDirect: boolean,
+  state: UploadReadinessState,
+): { ok: true; transport: SessionTransport } | { ok: false; error: ProtocolError } | null {
+  if (state.stopped) {
+    return { ok: false, error: new ProtocolError("disconnected", "会话已关闭，本次上传操作未发送") };
+  }
+  if (!state.networkAvailable) {
+    return { ok: false, error: new ProtocolError("disconnected", "手机网络已断开，本次上传操作未发送；网络恢复后可继续") };
+  }
+  if (pageHidden()) {
+    return { ok: false, error: new ProtocolError("disconnected", "页面已隐藏，连接暂停，本次上传操作未发送；返回页面后可继续") };
+  }
+  if (state.switchGeneration !== captured.generation || state.switching) {
+    return { ok: false, error: new ProtocolError("disconnected", "连接正在切换，本次上传操作未发送；请刷新确认后继续") };
+  }
+  if (captured.transport === null || state.transport !== captured.transport) {
+    return { ok: false, error: new ProtocolError("disconnected", "连接已恢复到新的会话，本次上传操作未发送；请刷新确认后继续") };
+  }
+  if (requireDirect && captured.transport.kind !== "p2p") {
+    return { ok: false, error: new ProtocolError("disconnected", "文件上传仅支持 P2P 直连；请在设置中切换到 P2P，连接成功后手动重试或续传") };
+  }
+  if (state.checking) return null;
+  return { ok: true, transport: captured.transport };
+}
 
 /** Exact upload mutation names that may pause while the live epoch is probed. */
 export const UPLOAD_MUTATION_OPS: ReadonlySet<string> = new Set([
