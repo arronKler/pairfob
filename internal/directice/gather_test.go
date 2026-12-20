@@ -76,6 +76,17 @@ func TestAnswerStopsWithItsContext(t *testing.T) {
 	}
 }
 
+func TestAnswerFailsClosedWhenContextAlreadyCancelledEvenIfGathered(t *testing.T) {
+	gathered, reflexive := make(chan struct{}), make(chan struct{})
+	close(gathered)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := answerAfter(t, ctx, gathered, reflexive, func() bool { return true })
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+}
+
 func TestProductAnswerPaceStaysInsideTheOfferBudget(t *testing.T) {
 	if p2pAnswerPace.settle >= p2pAnswerPace.local || p2pAnswerPace.local >= 5*time.Second {
 		t.Fatalf("pace %+v must answer before pion's 5s STUN wait", p2pAnswerPace)

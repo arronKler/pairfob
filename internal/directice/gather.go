@@ -29,9 +29,9 @@ func isEarlyGatherCandidate(candidate *webrtc.ICECandidate) bool {
 	return candidate != nil && (candidate.Typ == webrtc.ICECandidateTypeSrflx || candidate.Typ == webrtc.ICECandidateTypeRelay)
 }
 
-// gatheringSignals must run before SetRemoteDescription / SetLocalDescription,
-// which start gathering. It owns the peer's OnICECandidate handler.
-func gatheringSignals(peer *webrtc.PeerConnection) (gathered <-chan struct{}, reflexive <-chan struct{}) {
+// gatheringSignals attaches OnICECandidate before SetRemoteDescription /
+// SetLocalDescription so fast srflx/relay candidates are never missed.
+func gatheringSignals(peer *webrtc.PeerConnection) <-chan struct{} {
 	found := make(chan struct{})
 	var once sync.Once
 	peer.OnICECandidate(func(candidate *webrtc.ICECandidate) {
@@ -39,30 +39,30 @@ func gatheringSignals(peer *webrtc.PeerConnection) (gathered <-chan struct{}, re
 			once.Do(func() { close(found) })
 		}
 	})
-	return webrtc.GatheringCompletePromise(peer), found
+	return found
 }
 
 // AnswerGatherer holds candidate-gathering signals attached before
 // SetRemoteDescription so fast srflx/relay candidates are never missed.
 type AnswerGatherer struct {
 	peer      *webrtc.PeerConnection
-	gathered  <-chan struct{}
 	reflexive <-chan struct{}
 }
 
-// PrepareAnswer attaches OnICECandidate and the gathering-complete promise
-// before SetRemoteDescription is called.
+// PrepareAnswer attaches OnICECandidate before SetRemoteDescription is called.
 func PrepareAnswer(peer *webrtc.PeerConnection) *AnswerGatherer {
-	gathered, reflexive := gatheringSignals(peer)
-	return &AnswerGatherer{peer: peer, gathered: gathered, reflexive: reflexive}
+	return &AnswerGatherer{peer: peer, reflexive: gatheringSignals(peer)}
 }
 
 // SetLocalAnswer starts gathering and waits for usable direct/relay candidates.
+// GatheringCompletePromise is registered after SetLocalDescription so an ICE
+// restart does not observe the prior generation's ICEGatheringStateComplete.
 func (g *AnswerGatherer) SetLocalAnswer(ctx context.Context, answer webrtc.SessionDescription) error {
 	if err := g.peer.SetLocalDescription(answer); err != nil {
 		return err
 	}
-	return awaitAnswerCandidates(ctx, g.gathered, g.reflexive, func() bool { return hasLocalCandidate(g.peer) }, p2pAnswerPace)
+	gathered := webrtc.GatheringCompletePromise(g.peer)
+	return awaitAnswerCandidates(ctx, gathered, g.reflexive, func() bool { return hasLocalCandidate(g.peer) }, p2pAnswerPace)
 }
 
 func hasLocalCandidate(peer *webrtc.PeerConnection) bool {
@@ -79,6 +79,9 @@ func awaitAnswerCandidates(
 	hasCandidate func() bool,
 	pace answerPace,
 ) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	local := time.NewTimer(pace.local)
 	defer local.Stop()
 	var settled <-chan time.Time
@@ -104,9 +107,5 @@ func awaitAnswerCandidates(
 // SetLocalAnswer starts gathering and publishes a usable direct answer without
 // waiting for every network interface to time out.
 func SetLocalAnswer(ctx context.Context, peer *webrtc.PeerConnection, answer webrtc.SessionDescription) error {
-	gathered, reflexive := gatheringSignals(peer)
-	if err := peer.SetLocalDescription(answer); err != nil {
-		return err
-	}
-	return awaitAnswerCandidates(ctx, gathered, reflexive, func() bool { return hasLocalCandidate(peer) }, p2pAnswerPace)
+	return PrepareAnswer(peer).SetLocalAnswer(ctx, answer)
 }
