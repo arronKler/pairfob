@@ -9,7 +9,11 @@ export class DesktopInputQueue {
   private frame = 0;
   private stopped = false;
 
-  constructor(private write: (e: DesktopEvent) => Promise<unknown>, private failed: (error?: unknown) => void) {}
+  constructor(
+    private write: (e: DesktopEvent) => Promise<unknown>,
+    private failed: (error?: unknown) => void,
+    private onOverflow?: () => void,
+  ) {}
 
   send(event: DesktopEvent) {
     if (this.stopped) return false;
@@ -24,7 +28,11 @@ export class DesktopInputQueue {
       const discard = this.queue.findIndex(continuous);
       if (discard >= 0) this.queue.splice(discard, 1);
       else if (continuous(event)) return false;
-      else { this.failed(); return false; }
+      else {
+        this.release();
+        this.onOverflow?.();
+        return false;
+      }
     }
     this.queue.push(event);
     if (!continuous(event)) this.flush();

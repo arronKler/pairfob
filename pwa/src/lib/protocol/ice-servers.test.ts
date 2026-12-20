@@ -44,16 +44,29 @@ describe("browser direct ICE servers", () => {
     expect(directIceServers()).toEqual([...DEFAULT_DIRECT_ICE_SERVERS]);
   });
 
-  test("parseOriginIceServers validates RTCIceServer shape", () => {
+  test("parseOriginIceServers validates RTCIceServer shape and URL schemes", () => {
     expect(parseOriginIceServers([])).toEqual([]);
     expect(parseOriginIceServers([{ urls: "stun:a.example:3478" }])).toEqual([{ urls: "stun:a.example:3478" }]);
-    expect(parseOriginIceServers([{ urls: ["turn:b.example:3478"], username: "u", credential: "c" }])).toEqual([
-      { urls: ["turn:b.example:3478"], username: "u", credential: "c" },
+    expect(parseOriginIceServers([{ urls: "stuns:a.example:5349" }])).toEqual([{ urls: "stuns:a.example:5349" }]);
+    expect(parseOriginIceServers([{ urls: ["turn:b.example:3478?transport=tcp", "turns:b.example:5349"], username: "u", credential: "c" }])).toEqual([
+      { urls: ["turn:b.example:3478?transport=tcp", "turns:b.example:5349"], username: "u", credential: "c" },
     ]);
     expect(parseOriginIceServers("bad")).toBeUndefined();
     expect(parseOriginIceServers([{}])).toBeUndefined();
     expect(parseOriginIceServers([{ urls: "" }])).toBeUndefined();
     expect(parseOriginIceServers([{ urls: ["stun:ok:3478", ""] }])).toBeUndefined();
     expect(parseOriginIceServers([{ urls: "stun:ok:3478", username: 1 }])).toBeUndefined();
+    for (const badUrl of [
+      "http://evil.example:80",
+      "https://evil.example:443",
+      "javascript:alert(1)",
+      "stun:",
+      "stun://evil.example:3478",
+      "turn:?transport=udp",
+      "stun:host with space:3478",
+      "turn:host.example:3478#frag",
+    ]) {
+      expect(parseOriginIceServers([{ urls: badUrl }])).toBeUndefined();
+    }
   });
 });

@@ -5,9 +5,12 @@ an ordered, reliable WebRTC DataChannel. The relay remains the mandatory
 signaling, authentication, and fallback path. `GET /api/config` advertises the
 global kill switch as `p2p`; a false value disables attempts.
 
-The browser gathers ICE candidates with `stun.cloudflare.com:3478`. Pairfob
-does not operate TURN and does not send TURN credentials. When NAT or firewall
-policy prevents a direct candidate pair, the established relay session keeps
+The browser defaults to `stun:stun.cloudflare.com:3478` and
+`stun:stun.l.google.com:19302`, or adopts STUN-only `ice_servers`
+(`stun:`/`stuns:` URLs) advertised by `GET /api/config`. Public `/api/config`
+never serves static TURN credentials. Operators running their own daemon can
+optionally configure TURN via `PAIRFOB_TURN_*` on the daemon. When NAT or
+firewall policy prevents a candidate pair, the established relay session keeps
 working without a user-visible disconnect.
 
 ICE candidates are visible only to the authenticated paired endpoint because
@@ -46,15 +49,15 @@ signaling, the client reads the current local SDP so later candidates are
 included and the SDP size limit is checked again.
 
 The offer does not wait for ICE gathering to complete: that only happens once
-every interface has heard from STUN or given up on it, which on some phones is
+every interface has heard from STUN/TURN or given up on it, which on some phones is
 the whole 8-second budget. The phone sends the offer 300 ms after its first
-server-reflexive candidate, or with host candidates alone once 3 seconds have
-passed, and in any case after 8 seconds with whatever it has. The daemon's
-answer does the same on its side: 300 ms after its first server-reflexive
-candidate, with host candidates alone after 2 seconds, or once gathering
-completes, instead of waiting out a STUN reply that was lost. Candidates are
-not trickled afterwards; each end learns any other working address from the
-connectivity checks themselves.
+server-reflexive (`srflx`) or `relay` candidate, or with host candidates alone
+once 3 seconds have passed, and in any case after 8 seconds with whatever it
+has. The daemon's answer does the same on its side: 300 ms after its first
+`srflx` or `relay` candidate, with host candidates alone after 2 seconds, or
+once gathering completes, instead of waiting out a STUN reply that was lost.
+Candidates are not trickled afterwards; each end learns any other working
+address from the connectivity checks themselves.
 
 If the relay drops while the candidate is still proving itself in step 5, the
 candidate keeps its 3-second Ping and a relay standby (the first flight of
@@ -79,8 +82,7 @@ retries after approximately 30 seconds, 2 minutes, 5 minutes, and then at a
 jittered interval capped at 10 minutes. Returning online, a network-path change,
 or returning to the foreground probes immediately and resets that backoff.
 An established P2P path that loses ICE drops back to a fresh Relay session
-without ending the logical session, then retries the upgrade. Pairfob does not
-operate TURN.
+without ending the logical session, then retries the upgrade.
 
 ## Foreground recovery and diagnostics
 

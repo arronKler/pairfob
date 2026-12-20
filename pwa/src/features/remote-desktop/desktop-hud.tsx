@@ -210,15 +210,17 @@ export function DesktopHud({
 
         {showBackAndPower && onTogglePopover && (
           <>
-            <Button
-              className={`rd-fp-btn${activePopover === "clipboard" ? " is-active" : ""}`}
-              onClick={() => onTogglePopover("clipboard")}
-              aria-label={t("desktop.clipboard")}
-              aria-expanded={activePopover === "clipboard"}
-              title={t("desktop.clipboard")}
-            >
-              <Clipboard size={14} aria-hidden="true" />
-            </Button>
+            {canControl && mode === "control" && (
+              <Button
+                className={`rd-fp-btn${activePopover === "clipboard" ? " is-active" : ""}`}
+                onClick={() => onTogglePopover("clipboard")}
+                aria-label={t("desktop.clipboard")}
+                aria-expanded={activePopover === "clipboard"}
+                title={t("desktop.clipboard")}
+              >
+                <Clipboard size={14} aria-hidden="true" />
+              </Button>
+            )}
             <Button
               className={`rd-fp-btn${activePopover === "quality" ? " is-active" : ""}`}
               onClick={() => onTogglePopover("quality")}

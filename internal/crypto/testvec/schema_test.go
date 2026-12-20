@@ -2,11 +2,15 @@ package testvec
 
 import (
 	"encoding/json"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"sort"
+	"strconv"
 	"testing"
 )
 
@@ -91,6 +95,7 @@ func TestRPCSchemaListsExactSurface(t *testing.T) {
 		"TerminalOpen", "TerminalInput", "TerminalResize", "TerminalScroll", "TerminalClose",
 		"TransportOffer", "TransportCommit", "TransportRestart",
 		"ListMachines", "DesktopOpen", "DesktopInput", "DesktopPing", "DesktopClose",
+		"DesktopRestart", "DesktopClipboardRead", "DesktopClipboardWrite",
 		"LinkMachine", "LinkMachineStatus", "LinkMachineCancel",
 	}
 	if got := schema.Defs["request"].Properties["op"].Enum; !slices.Equal(got, wantOps) {
@@ -101,7 +106,7 @@ func TestRPCSchemaListsExactSurface(t *testing.T) {
 		"unpaired", "revoked", "pane_not_found", "tab_not_found", "workspace_not_found",
 		"stale_prompt", "invalid_key", "herdr_offline", "too_large", "rate_limited",
 		"unknown_op", "backpressure", "bad_token", "bad_frame", "internal", "pair_busy",
-		"unbound", "wrong_ws", "too_many_devices", "kicked", "daemon_offline", "replay",
+		"pair_timeout", "unbound", "wrong_ws", "too_many_devices", "kicked", "daemon_offline", "replay",
 		"sas_required", "fp_mismatch", "forbidden", "invalid_argument", "unsupported",
 		"agent_not_found", "worktree_not_found", "transcript_unavailable", "unknown_outcome",
 		"partial_failure", "conflict",
@@ -125,11 +130,21 @@ func TestRPCSchemaListsExactSurface(t *testing.T) {
 		"RenameWorkspace", "ClosePane", "CloseTab", "CloseWorkspace", "CreateConversation", "CreateTab", "SplitPane",
 		"PromptAgent", "CreateWorktree", "OpenWorktree", "ResizePane", "SwapPane", "ZoomPane", "WorkspaceRename", "WorkspaceDelete",
 		"TerminalOpen", "TerminalInput", "TerminalResize", "TerminalScroll", "TerminalClose",
-		"LinkMachine", "LinkMachineCancel", "DesktopOpen", "DesktopClose", "DesktopInput",
+		"LinkMachine", "LinkMachineCancel", "DesktopOpen", "DesktopClose", "DesktopInput", "DesktopClipboardWrite",
 	} {
 		if !slices.Contains(paramsByOp[op].Required, "operation_id") {
 			t.Errorf("mutation %s does not require operation_id", op)
 		}
+	}
+	requireExactObjectFields(t, paramsByOp, "DesktopRestart", []string{"desktop_id", "sdp"}, []string{"desktop_id", "sdp"})
+	requireExactObjectFields(t, paramsByOp, "DesktopClipboardRead", []string{"desktop_id"}, []string{"desktop_id"})
+	requireExactObjectFields(t, paramsByOp, "DesktopClipboardWrite", []string{"desktop_id", "operation_id", "text"}, []string{"desktop_id", "operation_id", "text"})
+	desktopInputKinds := paramsByOp["DesktopInput"].Properties["event"].OneOf
+	if len(desktopInputKinds) != 6 || !slices.Equal(desktopInputKinds[3].Properties["kind"].Enum, []string{"key", "keydown", "keyup"}) {
+		t.Errorf("DesktopInput key kinds = %+v", desktopInputKinds)
+	}
+	if _, ok := desktopInputKinds[3].Properties["text"]; !ok {
+		t.Errorf("DesktopInput key/keydown/keyup must allow optional text")
 	}
 	createConversation := paramsByOp["CreateConversation"]
 	createRequired := slices.Clone(createConversation.Required)
@@ -446,6 +461,30 @@ func TestRPCSchemaListsExactSurface(t *testing.T) {
 	requireExactObject(t, schema.Defs, "transportCommitResult", []string{
 		"attempt_id", "route_id", "transport",
 	})
+	requireExactObject(t, schema.Defs, "transportRestartResult", []string{
+		"attempt_id", "sdp",
+	})
+	requireExactObject(t, schema.Defs, "desktopOpenResult", []string{
+		"sdp", "display", "control", "audio",
+	})
+	requireExactObject(t, schema.Defs, "desktopObservationResult", []string{
+		"rtp_time", "healthy", "encode_ms",
+	})
+	requireExactObject(t, schema.Defs, "desktopRestartResult", []string{"sdp"})
+	requireExactObject(t, schema.Defs, "desktopClipboardReadResult", []string{"text"})
+	for _, emptyResult := range []string{"desktopEmptyResult", "desktopInputResult", "desktopCloseResult", "desktopClipboardWriteResult"} {
+		if _, ok := schema.Defs[emptyResult]; !ok {
+			t.Errorf("missing $defs.%s", emptyResult)
+		}
+	}
+	if len(schema.Defs["desktopPingResult"].OneOf) != 2 {
+		t.Errorf("desktopPingResult must define empty and observation variants")
+	}
+	if len(schema.Defs["dirIndexResult"].OneOf) != 2 {
+		t.Errorf("dirIndexResult must define unchanged and full variants")
+	}
+	requireExactObjectFields(t, schema.Defs, "dirIndexRow", []string{"p", "r"}, []string{"p"})
+	requireExactObjectFields(t, schema.Defs, "dirIndexRoot", []string{"path", "repo", "dirs"}, []string{"path", "repo", "dirs"})
 
 	aliases := map[string]string{
 		"createTabResult":      "#/$defs/createdPaneResult",
@@ -527,5 +566,82 @@ func TestRPCSchemaListsExactSurface(t *testing.T) {
 	}
 	if got := schema.Defs["listWorktreesResult"].Properties["worktrees"].Items.Ref; got != "#/$defs/worktreeItem" {
 		t.Errorf("worktree items ref = %q", got)
+	}
+}
+
+func TestDaemonDispatchMatchesRPCSchema(t *testing.T) {
+	_, file, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("locate test file")
+	}
+	root := filepath.Join(filepath.Dir(file), "..", "..", "..")
+
+	rawSchema, err := os.ReadFile(filepath.Join(root, "proto", "rpc.schema.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var schema struct {
+		Defs map[string]schemaNode `json:"$defs"`
+	}
+	if err := json.Unmarshal(rawSchema, &schema); err != nil {
+		t.Fatal(err)
+	}
+	schemaOps := slices.Clone(schema.Defs["request"].Properties["op"].Enum)
+	sort.Strings(schemaOps)
+
+	clauseOps := make([]string, 0, len(schema.Defs["request"].AllOf))
+	for _, clause := range schema.Defs["request"].AllOf {
+		if clause.If == nil || clause.Then == nil {
+			continue
+		}
+		if op, ok := clause.If.Properties["op"].Const.(string); ok && op != "" {
+			clauseOps = append(clauseOps, op)
+		} else {
+			clauseOps = append(clauseOps, clause.If.Properties["op"].Enum...)
+		}
+	}
+	sort.Strings(clauseOps)
+	if !slices.Equal(clauseOps, schemaOps) {
+		t.Fatalf("schema allOf clauses vs op enum mismatch:\nclauses=%q\nenum=%q", clauseOps, schemaOps)
+	}
+
+	fset := token.NewFileSet()
+	parsed, err := parser.ParseFile(fset, filepath.Join(root, "internal", "daemon", "rpc.go"), nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var dispatched []string
+	for _, decl := range parsed.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Name.Name != "dispatch" || fn.Body == nil {
+			continue
+		}
+		for _, stmt := range fn.Body.List {
+			sw, ok := stmt.(*ast.SwitchStmt)
+			if !ok {
+				continue
+			}
+			for _, item := range sw.Body.List {
+				cc, ok := item.(*ast.CaseClause)
+				if !ok || len(cc.List) == 0 {
+					continue
+				}
+				for _, expr := range cc.List {
+					lit, ok := expr.(*ast.BasicLit)
+					if !ok || lit.Kind != token.STRING {
+						t.Fatalf("non-string dispatch case %T", expr)
+					}
+					op, err := strconv.Unquote(lit.Value)
+					if err != nil {
+						t.Fatal(err)
+					}
+					dispatched = append(dispatched, op)
+				}
+			}
+		}
+	}
+	sort.Strings(dispatched)
+	if !slices.Equal(dispatched, schemaOps) {
+		t.Fatalf("daemon rpc.go dispatch ops vs proto/rpc.schema.json mismatch:\ndispatch=%q\nschema=%q", dispatched, schemaOps)
 	}
 }

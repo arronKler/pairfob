@@ -123,3 +123,35 @@ func TestInputBurstReleasesHeldInputWithoutClosingMedia(t *testing.T) {
 		}
 	}
 }
+
+func TestMediaDisconnectGracePausesDuringRestartAndResumesAfter(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		state := webrtc.PeerConnectionStateConnected
+		link := &mediaLink{ctx: ctx, cancel: cancel, input: make(chan queuedInput, 2),
+			current: func() webrtc.PeerConnectionState { return state }, onConnect: func() {}}
+		link.changed(state)
+
+		state = webrtc.PeerConnectionStateDisconnected
+		link.changed(state)
+		link.beginRestart()
+		time.Sleep(mediaDisconnectGrace * 2)
+		synctest.Wait()
+		if ctx.Err() != nil {
+			t.Fatal("disconnect grace expired while DesktopRestart was in flight")
+		}
+
+		link.endRestart()
+		time.Sleep(mediaDisconnectGrace - time.Millisecond)
+		synctest.Wait()
+		if ctx.Err() != nil {
+			t.Fatal("re-armed grace expired too early after endRestart")
+		}
+		time.Sleep(time.Millisecond)
+		synctest.Wait()
+		if ctx.Err() == nil {
+			t.Fatal("expected stream to cancel after post-restart grace elapsed")
+		}
+	})
+}

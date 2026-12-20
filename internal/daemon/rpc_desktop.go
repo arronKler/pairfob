@@ -148,7 +148,9 @@ func (e *Engine) rpcDesktopOpen(s *sess, id string, raw json.RawMessage) {
 			return
 		}
 		e.desktopPreempting = true
-		prev.closeReason = "preempted"
+		if prev.closeReason == "" {
+			prev.closeReason = "preempted"
+		}
 		prev.cancel()
 		e.mu.Unlock()
 
@@ -319,6 +321,26 @@ func (e *Engine) rpcDesktopCommand(s *sess, id, op string, raw json.RawMessage) 
 		e.replyErr(s, id, "invalid_argument", "invalid desktop session")
 		return
 	}
+	switch op {
+	case "DesktopClose":
+		if !operationName.MatchString(p.Operation) || p.Event != nil || p.Sequence != 0 {
+			e.replyErr(s, id, "invalid_argument", "invalid desktop close")
+			return
+		}
+	case "DesktopPing":
+		if p.Event != nil || p.Operation != "" || p.Sequence != 0 {
+			e.replyErr(s, id, "invalid_argument", "invalid desktop ping")
+			return
+		}
+	case "DesktopInput":
+		if p.Event == nil || !p.Event.Valid() || p.Sequence == 0 || p.Operation != p.Desktop+"_"+strconv.FormatUint(p.Sequence, 10) {
+			e.replyErr(s, id, "invalid_argument", "invalid desktop input")
+			return
+		}
+	default:
+		e.replyErr(s, id, "unknown_op", op)
+		return
+	}
 	policy := e.desktopPolicy()
 	e.mu.Lock()
 	slot := e.desktop
@@ -330,7 +352,7 @@ func (e *Engine) rpcDesktopCommand(s *sess, id, op string, raw json.RawMessage) 
 	owned := slot != nil && slot.owner == s && slot.id == p.Desktop
 	archivedReason, archived := s.desktopEnded.byID[p.Desktop]
 	_, legacy := s.desktopOpens.legacy[p.Desktop]
-	if op == "DesktopClose" && operationName.MatchString(p.Operation) && p.Event == nil && p.Sequence == 0 && (owned || archived || legacy) {
+	if op == "DesktopClose" && (owned || archived || legacy) {
 		if !owned {
 			// The media peer may have stopped before the close RPC arrived.
 			e.mu.Unlock()
@@ -353,8 +375,14 @@ func (e *Engine) rpcDesktopCommand(s *sess, id, op string, raw json.RawMessage) 
 	if !ok {
 		return
 	}
-	if op == "DesktopPing" && p.Event == nil && p.Operation == "" && p.Sequence == 0 {
-		slot.lease.Reset(4 * time.Second)
+	if op == "DesktopPing" {
+		if slot.lease != nil {
+			leaseWindow := 4 * time.Second
+			if slot.restarting {
+				leaseWindow = directRestartTimeout + 4*time.Second
+			}
+			slot.lease.Reset(leaseWindow)
+		}
 		observer, ok := slot.stream.(interface {
 			Observe(bool, bool) remotedesktop.StreamObservation
 		})
@@ -366,7 +394,7 @@ func (e *Engine) rpcDesktopCommand(s *sess, id, op string, raw json.RawMessage) 
 		}
 		return
 	}
-	if op != "DesktopInput" || !slot.control || p.Event == nil || !p.Event.Valid() || p.Sequence != slot.sequence+1 || p.Operation != slot.id+"_"+strconv.FormatUint(p.Sequence, 10) {
+	if !slot.control || p.Sequence != slot.sequence+1 {
 		e.mu.Unlock()
 		e.replyErr(s, id, "forbidden", "invalid or stale desktop input")
 		return
@@ -469,6 +497,9 @@ func (e *Engine) rpcDesktopRestart(s *sess, id string, raw json.RawMessage) {
 		return
 	}
 	slot.restarting = true
+	if slot.lease != nil {
+		slot.lease.Reset(directRestartTimeout + 4*time.Second)
+	}
 	slotCtx := slot.ctx
 	deviceID := slot.owner.deviceID
 	e.mu.Unlock()
@@ -489,6 +520,9 @@ func (e *Engine) rpcDesktopRestart(s *sess, id string, raw json.RawMessage) {
 			owned := e.desktop == slot && slot.owner == s && slot.id == p.Desktop
 			e.replyDesktopEndedLocked(s, id, "DesktopRestart", p.Desktop, e.desktop, owned)
 			return
+		}
+		if slot.lease != nil {
+			slot.lease.Reset(12 * time.Second)
 		}
 		e.mu.Unlock()
 		e.audit("desktop_restart_failed", map[string]any{"device_id": deviceID})
@@ -536,7 +570,13 @@ func (e *Engine) rpcDesktopClipboardRead(s *sess, id string, raw json.RawMessage
 	}
 	policy := e.desktopPolicy()
 	e.mu.Lock()
-	if _, ok := e.authorizeActiveDesktopLocked(s, id, "DesktopClipboardRead", p.Desktop, policy); !ok {
+	slot, ok := e.authorizeActiveDesktopLocked(s, id, "DesktopClipboardRead", p.Desktop, policy)
+	if !ok {
+		return
+	}
+	if !slot.control || !policy.Control {
+		e.mu.Unlock()
+		e.replyErr(s, id, "forbidden", "desktop control is not enabled")
 		return
 	}
 	clip, ok := e.Desktop.(desktopClipboard)
@@ -550,8 +590,10 @@ func (e *Engine) rpcDesktopClipboardRead(s *sess, id string, raw json.RawMessage
 		switch {
 		case errors.Is(err, remotedesktop.ErrUnavailable):
 			e.replyErr(s, id, "unsupported", "desktop clipboard is unavailable")
+		case errors.Is(err, remotedesktop.ErrLocked):
+			e.replyErr(s, id, "forbidden", "[reason:locked] Mac is locked")
 		case errors.Is(err, remotedesktop.ErrClipboardTooLarge):
-			e.replyErr(s, id, "too_large", "clipboard text exceeds 256 KiB")
+			e.replyErr(s, id, "too_large", "clipboard text exceeds 192 KiB")
 		default:
 			e.replyErr(s, id, "internal", "could not read desktop clipboard")
 		}
@@ -562,7 +604,7 @@ func (e *Engine) rpcDesktopClipboardRead(s *sess, id string, raw json.RawMessage
 		return
 	}
 	if len(text) > remotedesktop.MaxClipboardBytes {
-		e.replyErr(s, id, "too_large", "clipboard text exceeds 256 KiB")
+		e.replyErr(s, id, "too_large", "clipboard text exceeds 192 KiB")
 		return
 	}
 	if e.reply(s, id, map[string]string{"text": text}) {
@@ -578,7 +620,7 @@ type desktopClipboardWriteParams struct {
 
 func (e *Engine) rpcDesktopClipboardWrite(s *sess, id string, raw json.RawMessage) {
 	if len(raw) > aead.MaxPlaintext {
-		e.replyErr(s, id, "too_large", "clipboard text exceeds 256 KiB")
+		e.replyErr(s, id, "too_large", "clipboard text exceeds 192 KiB")
 		return
 	}
 	var p desktopClipboardWriteParams
@@ -588,7 +630,7 @@ func (e *Engine) rpcDesktopClipboardWrite(s *sess, id string, raw json.RawMessag
 		return
 	}
 	if len(*p.Text) > remotedesktop.MaxClipboardBytes {
-		e.replyErr(s, id, "too_large", "clipboard text exceeds 256 KiB")
+		e.replyErr(s, id, "too_large", "clipboard text exceeds 192 KiB")
 		return
 	}
 	policy := e.desktopPolicy()
@@ -618,8 +660,10 @@ func (e *Engine) rpcDesktopClipboardWrite(s *sess, id string, raw json.RawMessag
 		switch {
 		case errors.Is(err, remotedesktop.ErrUnavailable):
 			e.replyErr(s, id, "unsupported", "desktop clipboard is unavailable")
+		case errors.Is(err, remotedesktop.ErrLocked):
+			e.replyErr(s, id, "forbidden", "[reason:locked] Mac is locked")
 		case errors.Is(err, remotedesktop.ErrClipboardTooLarge):
-			e.replyErr(s, id, "too_large", "clipboard text exceeds 256 KiB")
+			e.replyErr(s, id, "too_large", "clipboard text exceeds 192 KiB")
 		default:
 			e.replyErr(s, id, "internal", "could not write desktop clipboard")
 		}

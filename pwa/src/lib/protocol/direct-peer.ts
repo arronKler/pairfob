@@ -119,7 +119,7 @@ function hasICECandidate(peer: RTCPeerConnection): boolean {
 }
 
 function hasReflexiveCandidate(peer: RTCPeerConnection): boolean {
-  return /(?:^|\r?\n)a=candidate:[^\r\n]* typ srflx(?: |\r?\n|$)/.test(peer.localDescription?.sdp ?? "");
+  return /(?:^|\r?\n)a=candidate:[^\r\n]* typ (?:srflx|relay)(?: |\r?\n|$)/.test(peer.localDescription?.sdp ?? "");
 }
 
 export function waitForDirectICE(

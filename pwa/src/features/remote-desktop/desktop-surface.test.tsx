@@ -646,3 +646,96 @@ test("phone portrait compact topbar avoids nested box, shows clear mode capsule,
   expect(hud.textContent).not.toContain(t("desktop.directTap"));
   expect(hud.textContent).toContain(t("desktop.fit"));
 });
+
+test("desktop browser exposes IME toggle in topbar and Direct-Tap 2x zoom supports two-finger pan", async () => {
+  const frameCb: { cb?: VideoFrameRequestCallback } = {};
+  installFakeWebRTC(frameCb);
+  const ctrl: MockSessionCtrl = {
+    openCalls: [],
+    inputEvents: [],
+    closeCalls: 0,
+    failNextOpen: null,
+    observation: { rtp_time: 101, healthy: true },
+  };
+  seedConnectedP2P(ctrl);
+
+  // 1) Desktop mouse surface exposes IME toggle in DesktopTopBar
+  happy.happyDOM.setWindowSize({ width: 1440, height: 900 });
+  setPointerProfile(true, false);
+  await act(async () => {
+    renderReact(<DesktopScreen onBack={() => {}} />);
+    await new Promise((done) => setTimeout(done, 25));
+  });
+  act(() => {
+    const now = performance.now();
+    frameCb.cb?.(now, { presentationTime: now, expectedDisplayTime: now, rtpTimestamp: 101 } as VideoFrameCallbackMetadata);
+  });
+  const imeBtn = appRoot().querySelector<HTMLButtonElement>(`button[aria-label="${t("desktop.imeDrawer")}"]`)!;
+  expect(imeBtn).not.toBeNull();
+  act(() => { imeBtn.click(); });
+  expect(appRoot().querySelector(`[role="dialog"][aria-label="${t("desktop.imeTitle")}"]`)).not.toBeNull();
+
+  const imeInput = appRoot().querySelector<HTMLInputElement>(".rd-ime-input")!;
+  await act(async () => {
+    imeInput.focus();
+    const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(imeInput), "value")!.set!;
+    setter.call(imeInput, "你好");
+    imeInput.dispatchEvent(new happy.Event("input", { bubbles: true }) as unknown as Event);
+    imeInput.dispatchEvent(new happy.KeyboardEvent("keyup", { bubbles: true }) as unknown as Event);
+  });
+  const imeSend = appRoot().querySelector<HTMLButtonElement>(".rd-ime-send")!;
+  expect(imeSend.disabled).toBeFalse();
+  await act(async () => {
+    imeSend.click();
+    await Bun.sleep(0);
+  });
+  expect(ctrl.inputEvents).toEqual([{ kind: "text", text: "你好" }]);
+
+  // 2) Phone touch Direct-Tap 2x zoom pans via two-finger drag without emitting scroll
+  act(() => { unmountReact(); });
+  happy.happyDOM.setWindowSize({ width: 390, height: 844 });
+  setPointerProfile(false, true);
+  setTouchMode("direct");
+  ctrl.inputEvents.length = 0;
+
+  await act(async () => {
+    renderReact(<DesktopScreen onBack={() => {}} />);
+    await new Promise((done) => setTimeout(done, 25));
+  });
+  act(() => {
+    const now = performance.now();
+    frameCb.cb?.(now, { presentationTime: now, expectedDisplayTime: now, rtpTimestamp: 102 } as VideoFrameCallbackMetadata);
+  });
+
+  const hudZoomBtn = [...appRoot().querySelectorAll<HTMLButtonElement>(".rd-floating-hud .rd-fp-btn")].find(
+    b => b.textContent?.includes(t("desktop.fit")),
+  )!;
+  expect(hudZoomBtn).not.toBeNull();
+  act(() => { hudZoomBtn.click(); });
+
+  const canvas = appRoot().querySelector<HTMLElement>(".rd-canvas")!;
+  const stage = appRoot().querySelector<HTMLElement>(".rd-stage")!;
+  stage.getBoundingClientRect = () => ({ left: 0, top: 0, width: 390, height: 600, right: 390, bottom: 600, x: 0, y: 0, toJSON() {} });
+  const video = appRoot().querySelector<HTMLVideoElement>("video.rd-video")!;
+  video.getBoundingClientRect = () => ({ left: 0, top: 0, width: 390, height: 600, right: 390, bottom: 600, x: 0, y: 0, toJSON() {} });
+  expect(canvas.style.transform).toContain("scale(2)");
+  expect(appRoot().querySelector(".rd-zoom-minimap")).not.toBeNull();
+
+  const ptr = (type: string, pointerId: number, clientX: number, clientY: number) => {
+    const ev = new happy.Event(type, { bubbles: true, cancelable: true }) as unknown as PointerEvent;
+    Object.assign(ev, { pointerId, pointerType: "touch", clientX, clientY, button: 0 });
+    return ev;
+  };
+  await act(async () => {
+    video.dispatchEvent(ptr("pointerdown", 1, 120, 200));
+    video.dispatchEvent(ptr("pointerdown", 2, 220, 200));
+    video.dispatchEvent(ptr("pointermove", 1, 160, 240));
+    video.dispatchEvent(ptr("pointermove", 2, 260, 240));
+    video.dispatchEvent(ptr("pointerup", 1, 160, 240));
+    video.dispatchEvent(ptr("pointerup", 2, 260, 240));
+    await Promise.resolve();
+  });
+  expect(canvas.style.transform).toContain("scale(2)");
+  expect(canvas.style.transform).not.toContain("translate(0%, 0%)");
+  expect(ctrl.inputEvents.some(e => e.kind === "scroll")).toBeFalse();
+});

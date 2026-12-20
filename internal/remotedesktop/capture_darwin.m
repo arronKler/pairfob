@@ -38,7 +38,7 @@ static void encoded(void *ctx, void *source, OSStatus status, VTEncodeInfoFlags 
         NSMutableData *out = [NSMutableData dataWithBytes:metadata length:sizeof(metadata)];
         uint8_t start[] = {0,0,0,1};
         CFArrayRef att = CMSampleBufferGetSampleAttachmentsArray(sample, false);
-        BOOL key = !att || !CFDictionaryContainsKey(CFArrayGetValueAtIndex(att,0), kCMSampleAttachmentKey_NotSync);
+        BOOL key = !att || CFArrayGetCount(att) == 0 || !CFDictionaryContainsKey(CFArrayGetValueAtIndex(att, 0), kCMSampleAttachmentKey_NotSync);
         if (key) {
             size_t count = 0;
             if (CMVideoFormatDescriptionGetH264ParameterSetAtIndex(fmt,0,NULL,NULL,&count,NULL)) return;
@@ -171,12 +171,21 @@ void PFStartCapture(SCDisplay *d, NSString *quality, BOOL audio, void (^ready)(N
     BOOL detail = [quality isEqual:@"detail"], motion = [quality isEqual:@"motion"];
     int maxEdge = detail ? 2560 : motion ? 1280 : 1920, fps = detail ? 30 : 60;
     size_t w = CGDisplayPixelsWide(d.displayID), h = CGDisplayPixelsHigh(d.displayID);
+    CGDisplayModeRef mode = CGDisplayCopyDisplayMode(d.displayID);
+    if (mode) {
+        size_t pw = CGDisplayModeGetPixelWidth(mode), ph = CGDisplayModeGetPixelHeight(mode);
+        if (pw > 0 && ph > 0) {
+            w = pw;
+            h = ph;
+        }
+        CGDisplayModeRelease(mode);
+    }
     double scale = fmin(1.0, (double)maxEdge/MAX(w,h));
     SCStreamConfiguration *cfg = [SCStreamConfiguration new];
     cfg.width = MAX(2, (int)(w*scale)/2*2); cfg.height = MAX(2, (int)(h*scale)/2*2);
     cfg.minimumFrameInterval = CMTimeMake(1,fps); cfg.queueDepth = 3; cfg.showsCursor = YES;
     cfg.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange;
-    if (audio && !PFPrepareAudio()) { PFStop(@"System audio encoder unavailable"); return; }
+    if (audio && !PFPrepareAudio()) audio = NO;
     cfg.capturesAudio = audio; cfg.sampleRate = 48000; cfg.channelCount = 2;
     NSDictionary *spec = @{(id)kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder:@YES};
     OSStatus status = VTCompressionSessionCreate(NULL,(int)cfg.width,(int)cfg.height,kCMVideoCodecType_H264,

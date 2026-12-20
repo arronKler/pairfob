@@ -38,7 +38,7 @@ export function DesktopClipboardPopover({
   const [pasteDraft, setPasteDraft] = useState("");
 
   async function handleCopyFromMac() {
-    if (busy) return;
+    if (!controlActive || busy) return;
     setBusy("read");
     setManualCopyText(null);
     setPasteFallbackOpen(false);
@@ -141,23 +141,29 @@ export function DesktopClipboardPopover({
       <div className="rd-pop-hint">{t("desktop.clipboardHint")}</div>
 
       <div className="rd-clip-actions">
-        <Button
-          className="rd-pop-option rd-clip-btn"
-          disabled={busy !== null}
-          onClick={() => void handleCopyFromMac()}
-        >
-          <ClipboardCopy size={15} aria-hidden="true" />
-          <span className="rd-pop-opt-title">{t("desktop.clipFromMac")}</span>
-        </Button>
-        {controlActive && (
-          <Button
-            className="rd-pop-option rd-clip-btn"
-            disabled={busy !== null}
-            onClick={() => void handlePasteToMac()}
-          >
-            <ClipboardPaste size={15} aria-hidden="true" />
-            <span className="rd-pop-opt-title">{t("desktop.clipToMac")}</span>
-          </Button>
+        {controlActive ? (
+          <>
+            <Button
+              className="rd-pop-option rd-clip-btn"
+              disabled={busy !== null}
+              onClick={() => void handleCopyFromMac()}
+            >
+              <ClipboardCopy size={15} aria-hidden="true" />
+              <span className="rd-pop-opt-title">{t("desktop.clipFromMac")}</span>
+            </Button>
+            <Button
+              className="rd-pop-option rd-clip-btn"
+              disabled={busy !== null}
+              onClick={() => void handlePasteToMac()}
+            >
+              <ClipboardPaste size={15} aria-hidden="true" />
+              <span className="rd-pop-opt-title">{t("desktop.clipToMac")}</span>
+            </Button>
+          </>
+        ) : (
+          <div className="rd-clip-status is-warn" role="status" aria-live="polite">
+            {t("desktop.clipForbidden")}
+          </div>
         )}
       </div>
 
