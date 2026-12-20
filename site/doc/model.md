@@ -1,11 +1,11 @@
 ---
 title: The same screen
-description: Opening the phone is the session already running on the computer. Not remote desktop, not a copy.
+description: Opening the phone is the session already running on the computer, not a copy — plus opt-in P2P remote desktop on macOS.
 ---
 
 # The same screen
 
-Pairfob is not another terminal in the browser, and it is not remote desktop. The Herdr session on the computer is the one the phone opens. Both sides see one screen; either side counts.
+Pairfob's primary workflow is not another terminal in the browser and does not mirror a throwaway copy. The Herdr session on the computer is the one the phone opens. Both sides see one screen; either side counts. (When you do need the whole Mac screen on macOS 13 or later, you can also turn on opt-in P2P remote desktop separately; see [Install](/install#access-your-mac-desktop-while-away).)
 
 Agents still run on your computer. `pairfob.com` only carries messages. It does not run agents and does not see the screen.
 

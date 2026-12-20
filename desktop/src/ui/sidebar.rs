@@ -7,6 +7,7 @@ use gpui::{
     div, px, AnyElement, Context, ElementId, MouseButton, MouseDownEvent, SharedString, Window,
 };
 
+use crate::app::shortcuts::hint;
 use crate::model::{AgentStatus, Pane, PaneId, Session, Workspace};
 
 use super::agent_marks;
@@ -37,7 +38,7 @@ impl PairfobWindow {
             .flex()
             .items_center()
             .h(px(layout::TITLEBAR_HEIGHT))
-            .pl(px(84.))
+            .pl(px(if cfg!(target_os = "macos") { 84. } else { 14. }))
             .pr(px(14.))
             .flex_none()
             .on_mouse_down(MouseButton::Left, |event, window, _| {
@@ -401,7 +402,7 @@ fn filter_bar(
             div()
                 .text_size(px(10.))
                 .text_color(tone(chrome.muted))
-                .child("⌘⇧F")
+                .child(hint("⌘⇧F", "Ctrl+Alt+F"))
         }))
         .children((!filter.is_empty()).then(|| {
             div()

@@ -62,16 +62,18 @@ Versioned macOS and Linux binaries, SHA-256 checksums, and release notes are on 
 - **Review diffs & attach files.** Browse workspace files, inspect git status and diffs, tap any diff line to write a review comment, and attach photos, PDFs, or files into your prompt.
 - **Shape workspaces on the Board.** Create conversations, tabs, splits, and Git worktrees, and inspect a tab's live multi-pane layout on the **Board**.
 - **Control multiple computers.** Switch between work and home machines from one phone — including remote machines reachable over SSH.
+- **Opt-in P2P remote desktop (macOS 13+).** When you need the whole Mac screen, run `pairfob desktop setup` (or `enable` / `enable-control`) locally with macOS Screen Recording and Accessibility permissions. View/control, optional system audio, and clipboard sync stay strictly over direct P2P.
 - **Track subscription quotas.** Monitor remaining allowance across Claude Code, Codex, Copilot, Cursor, Grok, DeepSeek, Factory, Kiro, OpenCode, and more, read locally on your computer.
 
 The UI speaks English and 简体中文. Details: [Using the app](https://pairfob.com/doc/app).
 
-## Mobile apps (optional)
+## Desktop & mobile apps (optional)
 
-Your phone works straight in Safari or Chrome (add to Home Screen for full-screen PWA mode). For a native shell with local notifications:
+Your phone works straight in Safari or Chrome (add to Home Screen for full-screen PWA mode), and your Mac also has a native desktop client (`desktop/`, Rust + GPUI) that attaches directly to the local Herdr session. For a native mobile shell with local notifications:
 
 - **Android beta**: sideloaded APK for Android 7.0+ — [Android beta guide](https://pairfob.com/doc/android-beta) and [GitHub Releases](https://github.com/arronKler/pairfob/releases).
 - **iOS**: native Capacitor shell with local notifications is in active preparation for TestFlight (`mobile/ios`).
+- **Desktop client**: native Rust + GPUI window (`desktop/`) over `herdr-client.sock` for local Herdr sessions.
 
 ## Security & self-hosting
 
@@ -113,6 +115,7 @@ Protocol specs live in [`proto/`](proto/), including [envelope](proto/envelope.m
 | `internal/` | pairing, E2EE sessions, RPC, quota readers, journal adapters, runtime adapter |
 | `pwa/` | responsive phone/tablet/desktop web app + `/demo` sandbox (React + TypeScript) |
 | `workers/pairfob-origin` | relay origin: Cloudflare Worker + Durable Object |
+| `workers/pairfob-downloads` | daemon, Android beta, and desktop artifact downloads at `dl.pairfob.com` |
 | `site/` | homepage and [documentation](https://pairfob.com/doc/) sources |
 | `proto/` | frozen envelope, RPC schema, and cross-language test vectors |
 | `mobile/` | optional Android & iOS Capacitor shells |

@@ -34,7 +34,7 @@
     "hero.tick3": "WebRTC P2P 直连 · 端到端加密",
     "hero.tick4": '浏览器即用 · 可选 <a class="android-beta-link" href="/doc/zh/android-beta">Android 测试版</a>',
     "hero.sub":
-      "Claude Code、Codex 继续在电脑上跑，你<b>离开工位也不用停</b>：在手机上审批命令、看 diff 写行级评论、查订阅额度，随时切换对话模式和真实终端。不是远程桌面。",
+      "Claude Code、Codex 继续在电脑上跑，你<b>离开工位也不用停</b>：在手机上审批命令、看 diff 写行级评论、查订阅额度，随时切换对话模式和真实终端；macOS 还支持按需开启的 P2P 远程桌面。",
     "hero.cta.how": "三步开始用",
     "hero.cta.demo": "免安装在线试玩",
     "hero.cta.see": "看看手机上长什么样",
@@ -126,7 +126,7 @@
     "what.fine": "能用哪些，由电脑上当时的 Herdr 决定；它不支持的操作不会出现在界面上，也不会假装成功。",
 
     "vs.ask": "和别的方式有什么不同？",
-    "vs.h2": "不是远程桌面，<br />也不是把 Agent 搬到云上。",
+    "vs.h2": "本地活着的会话，<br />不是把 Agent 搬到云上。",
     "vs.not": "不是",
     "vs1.not": "仅限单一厂商的遥控工具",
     "vs1.is": "同时支持 Claude Code、Codex、Grok、Gemini、Cursor、OpenCode 和普通终端",
@@ -226,7 +226,7 @@
     "hero.tick3": "WebRTC P2P direct · E2EE",
     "hero.tick4": 'Browser-first · optional <a class="android-beta-link" href="/doc/android-beta">Android beta</a>',
     "hero.sub":
-      "Your coding agents stay on your computer while you leave your desk: <b>answer prompts, review diffs with line comments, monitor quotas</b>, and switch between Chat and real PTY Terminal. Not a remote desktop.",
+      "Your coding agents stay on your computer while you leave your desk: <b>answer prompts, review diffs with line comments, monitor quotas</b>, and switch between Chat and real PTY Terminal — plus opt-in P2P remote desktop on macOS.",
     "hero.cta.how": "Get started in 3 steps",
     "hero.cta.demo": "Try Live Demo",
     "hero.cta.see": "See it on the phone",
@@ -323,7 +323,7 @@
       "What's available is whatever the live Herdr on your computer supports. Unsupported actions aren't shown, and never faked as success.",
 
     "vs.ask": "How is it different?",
-    "vs.h2": "Not a remote desktop,<br />and not agents in the cloud.",
+    "vs.h2": "Your live local sessions,<br />not agents in the cloud.",
     "vs.not": "Not",
     "vs1.not": "Single-vendor remote control",
     "vs1.is": "Works across Claude Code, Codex, Grok, Gemini, Cursor, OpenCode and plain shells",

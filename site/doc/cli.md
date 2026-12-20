@@ -26,6 +26,7 @@ pairfob pair      # pair a phone, tablet, or another computer
 pairfob list      # paired devices
 pairfob forget 1  # unpair #1 (index from list)
 pairfob doctor    # local checklist
+pairfob runtime   # selected terminal runtime (herdr or herdr-core)
 pairfob run       # foreground daemon
 pairfob update    # latest binary and restart the user service
 pairfob version
@@ -34,17 +35,24 @@ pairfob help
 
 `forget` also accepts a device name; collisions require the index. `unpair` is an alias of `forget`.
 
-`pairfob machine list` shows the SSH machines Herdr has saved on this computer, and `pairfob machine link NAME` pairs a device with one of them. See [Machines Herdr reaches over SSH](/devices).
+`pairfob machine list` shows the SSH machines Herdr has saved on this computer, and `pairfob machine link NAME [--install]` pairs a device with one of them (`--install` installs Pairfob on the remote machine over SSH without prompting if missing). See [Machines Herdr reaches over SSH](/devices).
 
+`pairfob runtime [--json]` prints the selected terminal runtime (`herdr` or `herdr-core`), its source, command, version, and protocol.
+
+On macOS 13 or later, `pairfob desktop setup|enable|enable-control|standby-on|standby-off|disable|status` manages local opt-in P2P remote desktop permission (view-only or view plus mouse/keyboard control, optional system audio, clipboard sync, and AC-power idle sleep prevention). See [Access your Mac desktop while away](/install#access-your-mac-desktop-while-away).
+
+`pairfob agent-observation gemini|cline|amp|maki|cmd` installs local session title and progress hooks/mods so sessions started manually outside Pairfob also appear with live Chat observation.
 
 ## Quota and Keychain
 
 `pairfob quota list` reads enabled subscription quotas once. On macOS,
 `pairfob quota authorize cursor` explicitly allows a Keychain prompt; substitute
-`claude` or `antigravity` for their stored logins. `pairfob quota retry cursor`
+`claude`, `antigravity`, or `factory` for their stored logins. `pairfob quota retry cursor`
 resumes silent reads after you change permissions. These actions never print
 credentials. See [macOS privacy troubleshooting](/troubleshoot#macos-repeatedly-asks-for-file-access)
 for source selection and permission guidance.
+
+`pairfob quota-setup-claude` enables Claude Code subscription quota collection by configuring `statusLine` in Claude's `settings.json` (backing up the original file to `settings.json.pairfob-backup`).
 
 ## setup
 
@@ -119,7 +127,9 @@ Still available for automation and debugging:
 | Command | Use |
 | --- | --- |
 | `pairfob pair new` | Open pairing and print the code; no interactive confirm |
+| `pairfob pair offer [--check]` | Stream a JSON pairing offer for a remote operator process; closing stdin cancels and denies the slot |
 | `pairfob pair accept` / `deny` | Confirm or refuse without Enter |
+| `pairfob quota-statusline [prev]` | Claude Code `statusLine` helper invoked to cache quota locally and forward to any previous command |
 | `pairfob enroll` | Retry enroll. The installer already does this |
 | `pairfob relay rekey` | Rotate the reconnect credential |
 | `pairfob device revoke <id>` | Revoke by device id (`forget N` is the usual path) |

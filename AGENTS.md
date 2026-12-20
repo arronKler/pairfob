@@ -72,16 +72,26 @@ from the original module so imports do not churn.
 | Path | Duty |
 | --- | --- |
 | `cmd/pairfob` | outbound origin, pairing CLI, local Herdr |
+| `cmd/pairfob-chat` | standalone ACP agent bridge serving `pairfob-chat.v1` over a Unix socket and optional TUI |
+| `cmd/releasekey` | build-time Ed25519 key generator and daemon manifest signer/verifier |
 | `desktop` | native window over the local Herdr session (Rust + GPUI); attaches to `herdr-client.sock`, never owns a PTY |
+| `mobile/` | Capacitor 8 Android and iOS shells bundling `pwa/dist-native` with local notification and update bridges |
 | `workers/pairfob-origin` | the only relay: Worker + Workers Assets + DaemonRoom DO (production and `wrangler dev`) |
 | `workers/pairfob-downloads` | daemon, Android and desktop artifacts at `dl.pairfob.com`; owns legacy daemon download/install routes independently of the relay |
 | `cmd/genvectors` | generate `proto/pairfob-vectors.json` from the Go crypto |
 | `internal/mux` | frame routing; does not touch FWD plaintext |
 | `internal/daemon` | pairing, session, RPC, push, operation ledger |
 | `internal/runtime` | Herdr adapt; Herdr method names must not cross the `Runtime` interface |
+| `internal/chat` | ACP client, local socket endpoint, hub, TUI, and token utilities for `pairfob-chat` |
+| `internal/remotedesktop` | macOS 13+ ScreenCaptureKit / input / audio / clipboard / standby host for opt-in P2P remote desktop |
+| `internal/directice` | shared STUN / opt-in TURN ICE server configuration for WebRTC direct transport and remote desktop |
+| `internal/release` | signed daemon release manifest schema and Ed25519 signature verification |
+| `internal/wsnet` | WebSocket framing, TLS config, and idle read-deadline connection wrapper |
+| `internal/logfile` | concurrency-safe append-only rotating log writer |
+| `internal/pairingqr` | terminal QR code rendering and `pairfob` manual pairing offer formatting |
 | `internal/envelope` `internal/crypto/*` | protocol primitives (AEAD, canon, HKDF, SPAKE2+, session keys, PGP words) |
 | `internal/workspace` | bounded views and file operations inside a live workspace root |
-| `internal/journal` | agent transcript adapters (Claude Code, Codex, Grok, Pi, Prime Agent, Cursor, Hermes, opencode) |
+| `internal/journal` | 23 agent transcript adapters (Claude Code, Codex, Grok, Pi, Prime Agent, Cursor, Hermes, OpenCode incl. 1.18.29+/V2 SQLite, Command Code, Kilo, Copilot, Kimi, Gemini, Qwen, Cline, Amp, Droid, Maki, Muse, Antigravity, Letta, Qoder CLI, Kiro, Devin) |
 | `internal/state` `admin` `audit` | durable identity and devices, local operator socket, security audit log |
 | `internal/phone` | Go phone client for daemon end-to-end tests only |
 | `pwa/src/app` | boot, lifecycle, layout, width tier and input mode; `main.ts` only calls `startApplication` |
@@ -98,6 +108,7 @@ from the original module so imports do not churn.
 | `scripts/verify-web.sh` `scripts/verify-android.sh` | the web-only and Android-release halves of the gate, run through `scripts/verify.sh --pwa-only` / `--android-only` after its scope check |
 | `scripts/pwa-release-scope.ts` `scripts/android-release-scope.ts` | refuse a scoped release whose changes left that scope |
 | `scripts/install.sh` | one-line install of pairfob (checksum, enroll, user-level service) |
+| `scripts/mac-recovery` | Docker Compose Guacamole recovery console generator for Wake-on-LAN, Screen Sharing, and FileVault SSH unlock |
 | `scripts/selfhost-relay.ts` `scripts/selfhost-config.ts` `scripts/selfhost-pack.ts` | one-command relay deploy to an operator's own Cloudflare account; see `docs/selfhost.md` |
 | `scripts/release.sh` | cross-compile SemVer `dist/daemon/pairfob-{os}-{arch}` + SHA256SUMS (`git tag vX.Y.Z`) |
 | `scripts/publish-daemon.sh` | publish verified daemon artifacts through the download Worker while preserving the live Android channel |
@@ -126,10 +137,15 @@ package can express that duty.
   once. `PAIRFOB_AUTO_UPDATE=0` disables it; `DaemonUpdate` remains the manual
   path.
 - The `GetConfig.capabilities` keys are the authority for showing and
-  allowing operations; do not invent aggregate aliases. `rename_file` and
+  allowing operations; do not invent aggregate aliases. `setup_desktop`,
+  `view_desktop`, `control_desktop`, and `listen_desktop_audio` advertise opt-in
+  macOS P2P remote desktop (`proto/remote-desktop.md`). `rename_file` and
   `delete_file` advertise workspace file mutations; `download_file` advertises
-  the P2P-only chunked file download (`proto/workspace-download.md`); absence on
-  older daemons means false.
+  the P2P-only chunked file download (`proto/workspace-download.md`);
+  `upload_file_v2` advertises the ordered V2 upload pipeline; `search_dirs`,
+  `search_files`, `git_change_stats`, `agent_inspect`, and `trace_markers` /
+  `trace_labels` / `trace_times` / `trace_models` / `trace_writes` advertise
+  their respective read/trace extensions; absence on older daemons means false.
 - `link_machine` advertises machine linking (`proto/machine-link.md`). A linked
   machine keeps its own daemon identity; never proxy its panes or hold its keys
   on the linking computer, and never send an SSH target to a paired device.
@@ -267,7 +283,7 @@ guess-success to make tests pass.
 
 ## Cursor Cloud specific instructions
 
-Go 1.26.10 is already on the image. The environment install script puts Bun
+Go 1.26.11 is already on the image. The environment install script puts Bun
 1.4.3 on `/usr/local/bin` and runs the frozen installs in
 [`docs/develop.md`](docs/develop.md#local-stack), then `go mod download`.
 Login shells do not need `~/.bashrc` for Bun.

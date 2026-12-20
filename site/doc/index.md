@@ -43,9 +43,9 @@ pageClass: pf-intro
     <p class="pf-vs-is">Opens the session already running on the computer</p>
   </div>
   <div class="pf-vs-row">
-    <p class="pf-vs-not" data-not="Not">Remote desktop / VNC / screen share</p>
+    <p class="pf-vs-not" data-not="Not">VNC-only screen sharing</p>
     <span class="pf-vs-arrow" aria-hidden="true">→</span>
-    <p class="pf-vs-is">Attaches to sessions, not the whole desktop</p>
+    <p class="pf-vs-is">Attaches directly to live sessions, with opt-in macOS P2P remote desktop when you need the whole screen</p>
   </div>
   <div class="pf-vs-row">
     <p class="pf-vs-not" data-not="Not">Agents moved into the cloud</p>

@@ -25,7 +25,7 @@ Pairfob 不会安装或登录 AI Agent。使用前请先在电脑上安装并登
 curl -fsSL https://pairfob.com/install.sh | sh -s -- --non-interactive
 ```
 
-`--non-interactive` 禁止询问，仍默认补齐缺少的 Herdr。使用 `--no-install-herdr` 可在缺失时直接失败。`--skip-herdr-check` 可用于仅安装或离线准备，但不会显示会话已就绪。`--no-service` 不代表跳过 Herdr 检查；离线拷贝使用 `--no-service --no-enroll --skip-herdr-check`。
+`--non-interactive` 禁止询问，仍默认补齐缺少的 Herdr。使用 `--no-install-herdr` 可在缺失时直接失败。`--runtime auto|herdr|core` 用于选择 Herdr 或 `herdr-core`（`hc`）；`auto`（默认）在存在 Herdr 时优先使用，否则选用 `herdr-core`。`--skip-runtime-check`（兼容别名 `--skip-herdr-check`）可跳过运行时检查，但不会声明会话已就绪。`--no-service` 不代表跳过运行时检查；离线拷贝使用 `--no-service --no-enroll --skip-runtime-check`。
 
 安装后可运行 `pairfob setup` 再检查并启动 Herdr，或 `pairfob setup --install-herdr` 补齐缺少的依赖。`pairfob doctor` 只诊断，不安装、不启动。旧协议、启动失败、无效的 `HERDR_BIN` 或 socket 配置都需要修复后再继续；不会自动升级或重启已有 Herdr 会话。Pairfob 只自动启动默认服务；设置 `PAIRFOB_HERDR_AUTOSTART=0` 时，需要自行启动配置的 Herdr 服务。自动启动的限制见 [命名 Herdr 会话](/zh/app#命名-herdr-会话)。
 
@@ -42,12 +42,13 @@ curl -fsSL https://pairfob.com/install.sh | sh -s -- --non-interactive
 | 参数 | 作用 |
 | --- | --- |
 | `--prefix DIR` | 安装目录。可写的 `/usr/local/bin` 时用那里，否则 `~/.local/bin` |
+| `--runtime auto\|herdr\|core` | 选择终端运行时（默认 `auto`，`herdr`，或用 `core` 指定 `herdr-core` / `hc`） |
 | `--no-service` | 只装二进制和登记，不装登录服务 |
-| `--no-enroll` | 跳过登记；不会自动跳过服务或 Herdr 检查 |
+| `--no-enroll` | 跳过登记；不会自动跳过服务或运行时检查 |
 | `--no-install-herdr` | 缺失时失败，不下载依赖 |
 | `--install-herdr` | 兼容参数：缺少 Herdr 时自动安装（默认行为） |
 | `--non-interactive` | 禁止交互询问；默认补齐 Herdr，除非明确禁止安装 |
-| `--skip-herdr-check` | 跳过 Herdr 检查，不声明会话就绪 |
+| `--skip-runtime-check` | 跳过运行时检查，不声明会话就绪（兼容别名 `--skip-herdr-check`） |
 
 也可以：
 
@@ -109,7 +110,7 @@ pairfob update
 ```sh
 pairfob service uninstall
 prefix="$(dirname "$(command -v pairfob)")"
-rm -f "$prefix/pairfob" "$prefix/pairfobd"
+rm -f "$prefix/pairfob" "$prefix/pairfobd" "$prefix/pairfob-chat"
 ```
 
 只卸服务不会删状态目录。若要连配对关系一起忘掉，再删 `~/.config/pairfob`（先确认你不再需要那些设备凭证）。

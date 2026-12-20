@@ -26,6 +26,7 @@ pairfob pair      # 配对手机、平板或另一台电脑
 pairfob list      # 已经配对的设备
 pairfob forget 1  # 解除第 1 台（序号来自 list）
 pairfob doctor    # 本机检查
+pairfob runtime   # 查看选用的终端运行时（herdr 或 herdr-core）
 pairfob run       # 在前台运行 daemon
 pairfob update    # 换成最新版本并重启用户服务
 pairfob version
@@ -34,16 +35,23 @@ pairfob help
 
 `forget` 也可以写设备名；重名时必须用序号。`unpair` 是 `forget` 的别名。
 
-`pairfob machine list` 列出这台电脑上 Herdr 保存的 SSH 机器，`pairfob machine link 名字` 让设备和其中一台配对。见 [Herdr 通过 SSH 连接的机器](/zh/devices)。
+`pairfob machine list` 列出这台电脑上 Herdr 保存的 SSH 机器，`pairfob machine link 名字 [--install]` 让设备和其中一台配对（带 `--install` 时若远端缺少 Pairfob 会直接通过 SSH 安装，不再询问）。见 [Herdr 通过 SSH 连接的机器](/zh/devices)。
 
+`pairfob runtime [--json]` 输出当前选用的终端运行时（`herdr` 或 `herdr-core`）、来源、命令、版本与协议号。
+
+在 macOS 13 及以上版本，`pairfob desktop setup|enable|enable-control|standby-on|standby-off|disable|status` 用于管理本机按需开启的 P2P 远程桌面授权（仅查看或查看+键鼠控制、可选系统声音、剪贴板同步，以及外接电源防空闲睡眠）。见 [在外面用手机连接 Mac 桌面](/zh/install#在外面用手机连接-mac-桌面)。
+
+`pairfob agent-observation gemini|cline|amp|maki|cmd` 为手动启动的 Agent 安装本机标题和进度钩子/插件，使 Pairfob 之外打开的对应会话也能获得实时对话观测。
 
 ## 额度和钥匙串
 
 `pairfob quota list` 查询一次已启用的订阅额度。macOS 上，
-`pairfob quota authorize cursor` 主动允许显示钥匙串授权提示；也支持 `claude`
-和 `antigravity`。自行修改权限后，`pairfob quota retry cursor` 恢复静默读取。
+`pairfob quota authorize cursor` 主动允许显示钥匙串授权提示；也支持 `claude`、
+`antigravity` 和 `factory`。自行修改权限后，`pairfob quota retry cursor` 恢复静默读取。
 这些命令不会输出凭据。额度来源选择和授权方式见
 [macOS 权限排查](/zh/troubleshoot#macos-反复询问文件访问权限)。
+
+`pairfob quota-setup-claude` 通过配置 Claude 的 `settings.json` 中的 `statusLine` 启用 Claude Code 订阅额度采集（原配置会备份为 `settings.json.pairfob-backup`）。
 
 ## setup
 
@@ -116,7 +124,9 @@ pairfob update
 | 命令 | 用途 |
 | --- | --- |
 | `pairfob pair new` | 只开配对、打印码，不进入交互确认 |
+| `pairfob pair offer [--check]` | 为远端操作进程输出 JSON 配对事件流；关闭 stdin 会取消并拒绝该配对位 |
 | `pairfob pair accept` / `deny` | 不按 Enter、用命令确认或拒绝 |
+| `pairfob quota-statusline [prev]` | 由 Claude Code `statusLine` 调用的辅助命令，在本地缓存额度并透传给原有命令 |
 | `pairfob enroll` | 再登记一次。安装脚本已经做过 |
 | `pairfob relay rekey` | 轮换重连凭据 |
 | `pairfob device revoke <id>` | 按设备 id 吊销（`forget N` 更常用） |

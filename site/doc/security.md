@@ -11,6 +11,8 @@ The relay forwards ciphertext and cannot see the session, what you type, or the 
 
 On a P2P path, session bytes do not go through `pairfob.com`; the relay still only sees the ciphertext used to set up that path. To find a direct path, the browser asks Cloudflare’s public-address lookup, which sees this device’s public address. Pairfob does not run a bypass for firewalls; if a direct path cannot be found, the session stays on the relay.
 
+Opt-in macOS Remote Desktop (macOS 13+) requires explicit local setup on the Mac (`pairfob desktop setup` / `enable` / `enable-control`) and macOS Screen Recording (plus Accessibility for input). Screen video, optional system audio, keyboard/mouse input, and clipboard sync use direct P2P only and are never forwarded through the relay; local audit logs record only the device ID and approved mode, never input contents or display pixels. Run `pairfob desktop disable` on the Mac to revoke future desktop access.
+
 ## Trust in the website's code
 
 The browser's encryption and decryption code comes from `pairfob.com`, so you still need to trust the official site and its code publishing channel. If the site operator or someone who controls that channel serves malicious code, it could read and send out keys or plaintext. End-to-end encryption cannot protect a client that has been tampered with.

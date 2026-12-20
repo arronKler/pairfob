@@ -10,20 +10,10 @@ use gpui::{
 };
 
 use crate::app::input::{KeyCode, KeyInput, Modifiers as KeyModifiers};
+use crate::app::shortcuts::{self, ShortcutAction};
 use crate::app::Notice;
-use crate::herdr::engine::Direction;
 
 use super::window::PairfobWindow;
-
-fn direction(key: &str) -> Option<Direction> {
-    match key {
-        "left" => Some(Direction::Left),
-        "right" => Some(Direction::Right),
-        "up" => Some(Direction::Up),
-        "down" => Some(Direction::Down),
-        _ => None,
-    }
-}
 
 /// Which text surface owns typing right now. The order is the routing order:
 /// a rename, find or filter bar floats over the chat column and takes the
@@ -164,95 +154,59 @@ impl PairfobWindow {
             return;
         }
 
-        if modifiers.secondary(cx) {
-            let handled = match key {
-                "f" if modifiers.shift => {
-                    self.start_filter(_window, cx);
-                    true
-                }
-                "f" => {
-                    self.open_find(_window, cx);
-                    true
-                }
-                "r" => {
-                    self.open_rename(_window, cx);
-                    true
-                }
-                "+" | "=" => {
-                    self.zoom_text(1., _window, cx);
+        let key_mods = key_modifiers(modifiers);
+        if let Some(action) =
+            shortcuts::shortcut_action(key, key_mods, modifiers.function, cfg!(target_os = "macos"))
+        {
+            match action {
+                ShortcutAction::StartFilter => self.start_filter(_window, cx),
+                ShortcutAction::OpenFind => self.open_find(_window, cx),
+                ShortcutAction::OpenRename => self.open_rename(_window, cx),
+                ShortcutAction::ZoomText(delta) => {
+                    self.zoom_text(delta, _window, cx);
                     self.focus_canvas(_window, cx);
-                    true
                 }
-                "-" => {
-                    self.zoom_text(-1., _window, cx);
-                    self.focus_canvas(_window, cx);
-                    true
-                }
-                "0" => {
+                ShortcutAction::ResetTextSize => {
                     self.reset_text_size(_window, cx);
                     self.focus_canvas(_window, cx);
-                    true
                 }
-                "left" | "right" | "up" | "down" if modifiers.alt && modifiers.shift => {
-                    if let Some(direction) = direction(key) {
-                        self.resize_focused(direction);
-                    }
+                ShortcutAction::ResizeFocused(dir) => {
+                    self.resize_focused(dir);
                     self.focus_canvas(_window, cx);
-                    true
                 }
-                "left" | "right" | "up" | "down" if modifiers.alt && modifiers.control => {
-                    if let Some(direction) = direction(key) {
-                        self.swap_focused(direction);
-                    }
+                ShortcutAction::SwapFocused(dir) => {
+                    self.swap_focused(dir);
                     self.focus_canvas(_window, cx);
-                    true
                 }
-                "left" | "right" | "up" | "down" if modifiers.alt => {
-                    if let Some(direction) = direction(key) {
-                        self.focus_direction(direction);
-                    }
-                    true
+                ShortcutAction::FocusDirection(dir) => {
+                    self.focus_direction(dir);
                 }
-                "s" if modifiers.alt => {
+                ShortcutAction::ToggleSidebar => {
                     self.toggle_sidebar(cx);
                     self.focus_canvas(_window, cx);
-                    true
                 }
-                "d" if modifiers.shift => {
-                    self.split_focused(crate::model::SplitDirection::Horizontal);
+                ShortcutAction::Split(dir) => {
+                    self.split_focused(dir);
                     self.focus_canvas(_window, cx);
-                    true
                 }
-                "d" => {
-                    self.split_focused(crate::model::SplitDirection::Vertical);
-                    self.focus_canvas(_window, cx);
-                    true
-                }
-                "enter" if modifiers.shift => {
+                ShortcutAction::ZoomFocused => {
                     self.zoom_focused();
                     self.focus_canvas(_window, cx);
-                    true
                 }
-                "a" if modifiers.shift => {
+                ShortcutAction::ToggleAppearance => {
                     self.toggle_appearance(_window, cx);
                     self.focus_canvas(_window, cx);
-                    true
                 }
-                "m" if modifiers.shift => {
+                ShortcutAction::ToggleChat => {
                     self.toggle_chat(_window, cx);
-                    true
                 }
-                "w" if modifiers.shift => {
+                ShortcutAction::CloseFocusedPane => {
                     self.confirm_close_focused_pane(cx);
                     self.focus_canvas(_window, cx);
-                    true
                 }
-                _ => false,
-            };
-            if handled {
-                cx.stop_propagation();
-                return;
             }
+            cx.stop_propagation();
+            return;
         }
 
         if self.find.is_some() {
@@ -538,17 +492,17 @@ pub(super) fn types_text(event: &KeyDownEvent) -> bool {
 }
 
 fn is_paste(key: &str, modifiers: gpui::Modifiers) -> bool {
-    key == "v" && (modifiers.platform || modifiers.control)
+    shortcuts::is_paste(key, key_modifiers(modifiers))
 }
 
 /// Cmd on macOS, Ctrl+Shift elsewhere: plain Ctrl+C is the program's SIGINT
 /// on Linux and must keep reaching the pane.
 fn is_copy(key: &str, modifiers: gpui::Modifiers) -> bool {
-    key == "c" && (modifiers.platform || (modifiers.control && modifiers.shift))
+    shortcuts::is_copy(key, key_modifiers(modifiers))
 }
 
 fn is_select_all(key: &str, modifiers: gpui::Modifiers) -> bool {
-    key == "a" && (modifiers.platform || (modifiers.control && modifiers.shift))
+    shortcuts::is_select_all(key, key_modifiers(modifiers))
 }
 
 fn key_modifiers(modifiers: gpui::Modifiers) -> KeyModifiers {
@@ -652,7 +606,8 @@ mod tests {
         assert_eq!(key_code("c", mods(false, false, false, true)), None);
         assert_eq!(key_code("enter", mods(false, false, false, true)), None);
         assert!(is_paste("v", mods(false, false, false, true)));
-        assert!(is_paste("v", mods(true, false, false, false)));
+        assert!(is_paste("v", mods(true, false, true, false)));
+        assert!(!is_paste("v", mods(true, false, false, false)));
         assert!(!is_paste("c", mods(false, false, false, true)));
     }
 

@@ -1,9 +1,10 @@
 //! Fetching, checking and replacing the executable. Every network call goes
-//! through `curl`, which the install script already requires; the bytes are
-//! only trusted after the SHA-256 in the manifest matches.
+//! through `curl`, which the install script already requires; manifests are
+//! trusted only after Ed25519 signature verification against the embedded
+//! release public key, and artifacts only after size and SHA-256 verification.
 
 use std::fs;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
@@ -11,11 +12,13 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use sha2::{Digest, Sha256};
 
+use super::ed25519::{decode_public_key, verify_manifest_signature};
 use super::manifest::{File, Manifest};
 use super::version::Version;
-use super::VERSION;
+use super::{RELEASE_PUBLIC_KEY_HEX, VERSION};
 
 const MANIFEST_LIMIT: u64 = 1 << 20;
+const SIGNATURE_LIMIT: u64 = 4096;
 const MANIFEST_TIMEOUT_SECONDS: u64 = 20;
 const ARTIFACT_TIMEOUT_SECONDS: u64 = 300;
 const VERIFY_TIMEOUT: Duration = Duration::from_secs(10);
@@ -65,12 +68,29 @@ fn loopback_host(rest: &str) -> bool {
 }
 
 pub fn fetch_manifest(base: &str) -> Result<Manifest, String> {
-    let text = curl_text(
+    fetch_manifest_with_key(base, RELEASE_PUBLIC_KEY_HEX)
+}
+
+/// Fetches and verifies `release.json` + `release.json.sig` against an
+/// explicit hex-encoded Ed25519 public key. Fails closed if the key is unset,
+/// invalid, or the signature does not match the exact manifest bytes.
+pub fn fetch_manifest_with_key(
+    base: &str,
+    public_key_hex: Option<&str>,
+) -> Result<Manifest, String> {
+    let _ = decode_public_key(public_key_hex)?;
+    let manifest_bytes = curl_bytes(
         &format!("{base}/release.json"),
         MANIFEST_LIMIT,
         MANIFEST_TIMEOUT_SECONDS,
     )?;
-    Manifest::parse(text.as_bytes())
+    let signature_bytes = curl_bytes(
+        &format!("{base}/release.json.sig"),
+        SIGNATURE_LIMIT,
+        MANIFEST_TIMEOUT_SECONDS,
+    )?;
+    verify_manifest_signature(public_key_hex, &manifest_bytes, &signature_bytes)?;
+    Manifest::parse(&manifest_bytes)
 }
 
 /// The executable to replace, with symlinks resolved so an installed link keeps
@@ -96,7 +116,28 @@ pub fn install_with_current(
     target: &str,
     current: &str,
 ) -> Result<Updated, String> {
-    let manifest = fetch_manifest(base)?;
+    install_with_options(base, dest, target, current, RELEASE_PUBLIC_KEY_HEX)
+}
+
+/// The same install with an explicit Ed25519 public key for tests.
+pub fn install_with_key(
+    base: &str,
+    dest: &Path,
+    target: &str,
+    current: &str,
+    public_key_hex: &str,
+) -> Result<Updated, String> {
+    install_with_options(base, dest, target, current, Some(public_key_hex))
+}
+
+fn install_with_options(
+    base: &str,
+    dest: &Path,
+    target: &str,
+    current: &str,
+    public_key_hex: Option<&str>,
+) -> Result<Updated, String> {
+    let manifest = fetch_manifest_with_key(base, public_key_hex)?;
     let remote = manifest
         .version()
         .ok_or_else(|| "release manifest has no version".to_owned())?;
@@ -140,7 +181,7 @@ fn download_and_replace(
         .ok_or_else(|| format!("{} has no parent directory", dest.display()))?;
     fs::create_dir_all(parent)
         .map_err(|error| format!("could not write next to {}: {error}", dest.display()))?;
-    curl(url, file.size, ARTIFACT_TIMEOUT_SECONDS, Some(temporary))?;
+    curl_file(url, file.size, ARTIFACT_TIMEOUT_SECONDS, temporary)?;
     let metadata = fs::metadata(temporary)
         .map_err(|error| format!("could not read the downloaded build: {error}"))?;
     if metadata.len() != file.size {
@@ -235,8 +276,20 @@ impl Drop for InstallLock {
     }
 }
 
+#[cfg(unix)]
 fn owner_alive(pid: i32) -> bool {
-    pid > 0 && unsafe { libc::kill(pid, 0) } == 0
+    if pid <= 0 {
+        return false;
+    }
+    if unsafe { libc::kill(pid, 0) } == 0 {
+        return true;
+    }
+    std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+}
+
+#[cfg(not(unix))]
+fn owner_alive(_pid: i32) -> bool {
+    false
 }
 
 fn backup_path(dest: &Path) -> PathBuf {
@@ -345,17 +398,32 @@ fn temporary_path(dest: &Path) -> PathBuf {
     dest.with_file_name(format!(".{name}.update-{}-{stamp}", std::process::id()))
 }
 
-fn curl_text(url: &str, limit: u64, timeout_seconds: u64) -> Result<String, String> {
-    let output = curl(url, limit, timeout_seconds, None)?;
-    String::from_utf8(output.stdout).map_err(|_| "the release metadata is not UTF-8".into())
+fn curl_bytes(url: &str, limit: u64, timeout_seconds: u64) -> Result<Vec<u8>, String> {
+    let mut out = Vec::new();
+    curl_into(url, limit, timeout_seconds, &mut out)?;
+    Ok(out)
 }
 
-fn curl(
+fn curl_file(url: &str, limit: u64, timeout_seconds: u64, dest: &Path) -> Result<(), String> {
+    let mut file = fs::File::create(dest).map_err(|error| {
+        format!(
+            "could not write downloaded build to {}: {error}",
+            dest.display()
+        )
+    })?;
+    curl_into(url, limit, timeout_seconds, &mut file)
+}
+
+fn is_loopback_http(url: &str) -> bool {
+    url.starts_with("http://") && allowed_base(url)
+}
+
+fn curl_into(
     url: &str,
     limit: u64,
     timeout_seconds: u64,
-    output_path: Option<&Path>,
-) -> Result<std::process::Output, String> {
+    sink: &mut dyn Write,
+) -> Result<(), String> {
     let mut command = Command::new("curl");
     command
         .arg("--fail")
@@ -369,24 +437,71 @@ fn curl(
         .arg("--max-filesize")
         .arg(limit.to_string());
     if url.starts_with("https://") {
+        command.arg("--proto").arg("=https");
         command.arg("--proto-redir").arg("=https");
+    } else if is_loopback_http(url) {
+        command.arg("--proto").arg("=http,https");
+        command.arg("--proto-redir").arg("=http,https");
+    } else {
+        return Err("the update base must be an HTTPS origin (HTTP only on loopback)".into());
     }
-    if let Some(path) = output_path {
-        command.arg("--output").arg(path);
-    }
-    command.arg("--url").arg(url);
-    let output = command
-        .output()
+    command
+        .arg("--url")
+        .arg(url)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = command
+        .spawn()
         .map_err(|error| format!("curl is required to update Pairfob Desktop: {error}"))?;
-    if output.status.success() {
-        return Ok(output);
+    let stderr = child.stderr.take().map(read_in_background);
+    let mut stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| "curl did not provide a response stream".to_owned())?;
+    let mut total: u64 = 0;
+    let mut buffer = [0u8; 64 * 1024];
+    let mut stream_error: Option<String> = None;
+    loop {
+        match stdout.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(read) => {
+                total = total.saturating_add(read as u64);
+                if total > limit {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let _ = join_output(stderr);
+                    return Err(format!("download exceeded the {limit}-byte limit"));
+                }
+                if let Err(error) = sink.write_all(&buffer[..read]) {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let _ = join_output(stderr);
+                    return Err(format!("could not write the downloaded build: {error}"));
+                }
+            }
+            Err(error) => {
+                stream_error = Some(format!("could not read the downloaded build: {error}"));
+                break;
+            }
+        }
     }
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    let status = child
+        .wait()
+        .map_err(|error| format!("could not wait for curl: {error}"))?;
+    let stderr = join_output(stderr);
+    if let Some(error) = stream_error {
+        return Err(error);
+    }
+    if status.success() {
+        return Ok(());
+    }
+    let stderr = String::from_utf8_lossy(&stderr);
     let detail: String = stderr.trim().chars().take(400).collect();
     Err(format!(
         "could not download {url}: {}",
         if detail.is_empty() {
-            output.status.to_string()
+            status.to_string()
         } else {
             detail
         }
@@ -446,5 +561,13 @@ mod tests {
         let stale = InstallLock::take(&dest).expect("a dead owner's lock is cleared");
         drop(stale);
         assert!(!lock.exists(), "the lock is removed when it is released");
+    }
+
+    #[test]
+    fn owner_alive_rejects_non_positive_pids_and_accepts_self() {
+        assert!(!owner_alive(0));
+        assert!(!owner_alive(-1));
+        assert!(owner_alive(std::process::id() as i32));
+        assert!(!owner_alive(i32::MAX));
     }
 }
