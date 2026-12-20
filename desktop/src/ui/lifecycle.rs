@@ -8,6 +8,8 @@ use gpui::{
     div, px, AnyElement, Context, FontWeight, MouseButton, MouseDownEvent, SharedString, Window,
 };
 
+use crate::app::shortcuts::hint;
+
 use super::boot::{HerdrState, ServiceState, SetupState, INSTALL_COMMAND};
 use super::controls::{button, dot, small_button, ButtonKind};
 use super::layout;
@@ -480,7 +482,7 @@ fn appearance_row(
             .ml(px(6.))
             .text_size(px(10.5))
             .text_color(tone(chrome.muted))
-            .child("⌘⇧A"),
+            .child(hint("⌘⇧A", "Ctrl+Alt+A")),
     )
     .into_any_element()
 }

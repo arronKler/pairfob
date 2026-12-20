@@ -1,7 +1,7 @@
 //! The link under a pointer: an OSC 8 cell first, then a URL-shaped run of
 //! plain text inside the same pane.
 
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use crate::model::{Frame, PaneRect};
 
@@ -40,15 +40,20 @@ pub fn open_external(url: &str) -> Result<(), String> {
     } else {
         "xdg-open"
     };
-    let status = Command::new(opener)
+    let mut child = Command::new(opener)
         .arg(url)
-        .status()
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
         .map_err(|error| format!("{opener}: {error}"))?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(format!("{opener} exited with {status}"))
-    }
+    std::thread::Builder::new()
+        .name("pairfob-open-link".into())
+        .spawn(move || {
+            let _ = child.wait();
+        })
+        .ok();
+    Ok(())
 }
 
 fn plain_url_at(frame: &Frame, pane: &PaneRect, x: u16, y: u16) -> Option<String> {

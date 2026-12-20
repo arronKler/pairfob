@@ -53,7 +53,8 @@ impl PairfobWindow {
     }
 
     /// Files dropped or picked for the next prompt. Each one is checked on its
-    /// own so one bad file does not discard the rest.
+    /// own and against the combined 4 MiB wire frame budget so an accepted
+    /// attachment does not unexpectedly fail later on Send.
     pub(crate) fn chat_attach_files(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
         if self.chat.is_none() {
             return;
@@ -61,7 +62,16 @@ impl PairfobWindow {
         let mut rejected = None;
         for path in paths {
             match attach::from_path(&path) {
-                Ok(attachment) => self.attachments.push(attachment),
+                Ok(attachment) => {
+                    if attach::fits_additional(&self.composer, &self.attachments, &attachment) {
+                        self.attachments.push(attachment);
+                    } else {
+                        rejected = Some(
+                            "These attachments do not fit one chat frame (4 MiB); remove one and try again."
+                                .to_owned(),
+                        );
+                    }
+                }
                 Err(error) => rejected = Some(error),
             }
         }
@@ -78,8 +88,15 @@ impl PairfobWindow {
         }
         match attach::from_encoded(name, image.bytes.clone()) {
             Ok(attachment) => {
-                self.attachments.push(attachment);
-                self.attach_error = None;
+                if attach::fits_additional(&self.composer, &self.attachments, &attachment) {
+                    self.attachments.push(attachment);
+                    self.attach_error = None;
+                } else {
+                    self.attach_error = Some(
+                        "These attachments do not fit one chat frame (4 MiB); remove one and try again."
+                            .to_owned(),
+                    );
+                }
             }
             Err(error) => self.attach_error = Some(error),
         }

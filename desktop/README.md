@@ -4,7 +4,9 @@ A native window over the Herdr session already running on this computer.
 Herdr keeps the panes and the programs; this app attaches to the same endpoint
 protocol the Herdr app uses, paints the cell frames, and sends keys back. It
 does not own a PTY, does not embed libghostty, and does not talk to the relay
-except through `pairfob`.
+except through `pairfob`. Currently Pairfob Desktop requires generation-1
+`herdr` (`herdr-client.sock`); `herdr-core` (`hc`) is not supported by the
+desktop client yet.
 
 macOS and Linux. Windows is not targeted yet.
 
@@ -92,9 +94,12 @@ the system's double-click setting, and the window resizes from its border.
 | `Cmd+D` / `Cmd+Shift+D` | split right / down |
 | `Cmd+Shift+W` | close the focused pane, armed by a first press |
 
-On Linux the application modifier is Ctrl, the platform's own shortcut key;
-Super belongs to the window manager. Terminal control keys keep reaching the
-program unless the table names them.
+On Linux the application modifier uses `Ctrl+Shift` (and `Ctrl+Alt` for
+focus, resize, horizontal split, filter, and appearance) instead of `Cmd`;
+Super belongs to the window manager. Plain `Ctrl+D`, `Ctrl+R`, `Ctrl+F`,
+`Ctrl+V`, `Ctrl+C`, and `Ctrl+A` keep reaching the program so EOF,
+reverse-i-search, readline, and Vim stay intact. Focus (`Ctrl+Alt+arrow`),
+swap (`Ctrl+Shift+arrow`), and resize (`Ctrl+Alt+Shift+arrow`) stay distinct.
 
 ### Find
 
@@ -138,9 +143,11 @@ does not resize the PTY, so the agent keeps the same box while you read it.
 Images go with the next prompt three ways: the composer's 📎 button opens the
 file picker, a drop on the chat column attaches the dropped files, and a paste
 of an image from the clipboard attaches it when the composer is open. Each
-attachment is capped at 8 MiB and its mime is sniffed from the bytes, never
-from the file name or extension; a file that is not an image is refused with
-its name and the limit in the message.
+attachment is capped at 3 MiB raw (so Base64 encoding fits inside the 4 MiB
+JSONL wire frame, checked together with existing attachments at attach time)
+and its mime is sniffed from the bytes, never from the file name or extension;
+a file that is not an image is refused with its name and the limit in the
+message.
 
 ## Troubleshooting
 
@@ -168,12 +175,15 @@ every three seconds while it is open and does no polling once it closes.
 ## Updates
 
 Pairfob Desktop checks `https://dl.pairfob.com/desktop/release.json` when the
-window opens and every six hours. An available update puts a small accent dot
-on the toolbar's ⋯ button; the Diagnostics drawer carries the version, the
-status and the actions. **Update** downloads the build for this platform,
-checks its SHA-256 against the manifest, replaces the executable, runs
-`--version` on the new binary, and relaunches. The previous build stays as
-`.<name>.update-backup` beside the executable until the next update.
+window opens and every six hours, verifying `release.json.sig` against the
+build's embedded `PAIRFOB_RELEASE_PUBLIC_KEY_HEX` Ed25519 public key (failing
+closed when the key is missing or the signature does not match). An available
+update puts a small accent dot on the toolbar's ⋯ button; the Diagnostics
+drawer carries the version, the status and the actions. **Update** downloads
+the build for this platform, checks its size and SHA-256 against the signed
+manifest, replaces the executable, runs `--version` on the new binary, and
+relaunches. The previous build stays as `.<name>.update-backup` beside the
+executable until the next update.
 
 Nothing is installed until the user asks for it, and the update only replaces
 the desktop executable: the daemon and `pairfob-chat` keep their own updater.

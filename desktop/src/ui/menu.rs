@@ -9,6 +9,7 @@ use gpui::{
 };
 
 use crate::app::input::KeyInput;
+use crate::app::shortcuts::hint;
 use crate::model::{PaneId, Rect, Scroll, SplitDirection};
 
 use super::selection::Selection;
@@ -73,19 +74,19 @@ pub(crate) fn sections(state: &MenuState) -> Vec<Vec<Row>> {
         Row {
             action: MenuAction::Copy,
             label: "Copy",
-            shortcut: "⌘C",
+            shortcut: hint("⌘C", "Ctrl+Shift+C"),
             enabled: state.has_selection,
         },
         Row {
             action: MenuAction::SelectAll,
             label: "Select All",
-            shortcut: "⌘A",
+            shortcut: hint("⌘A", "Ctrl+Shift+A"),
             enabled: state.has_pane,
         },
         Row {
             action: MenuAction::Paste,
             label: "Paste",
-            shortcut: "⌘V",
+            shortcut: hint("⌘V", "Ctrl+Shift+V"),
             enabled: state.has_pane,
         },
     ];
@@ -95,13 +96,13 @@ pub(crate) fn sections(state: &MenuState) -> Vec<Vec<Row>> {
         pane.push(Row {
             action: MenuAction::SplitRight,
             label: "Split Right",
-            shortcut: "⌘D",
+            shortcut: hint("⌘D", "Ctrl+Shift+D"),
             enabled: state.has_pane,
         });
         pane.push(Row {
             action: MenuAction::SplitDown,
             label: "Split Down",
-            shortcut: "⌘⇧D",
+            shortcut: hint("⌘⇧D", "Ctrl+Alt+D"),
             enabled: state.has_pane,
         });
     }
@@ -113,7 +114,7 @@ pub(crate) fn sections(state: &MenuState) -> Vec<Vec<Row>> {
             } else {
                 "Zoom Pane"
             },
-            shortcut: "⌘⇧↵",
+            shortcut: hint("⌘⇧↵", "Ctrl+Shift+Enter"),
             enabled: state.has_pane,
         });
     }
@@ -121,7 +122,7 @@ pub(crate) fn sections(state: &MenuState) -> Vec<Vec<Row>> {
         pane.push(Row {
             action: MenuAction::ClosePane,
             label: "Close Pane",
-            shortcut: "⌘⇧W",
+            shortcut: hint("⌘⇧W", "Ctrl+Shift+W"),
             enabled: state.has_pane,
         });
     }
@@ -129,7 +130,7 @@ pub(crate) fn sections(state: &MenuState) -> Vec<Vec<Row>> {
         pane.push(Row {
             action: MenuAction::RenamePane,
             label: "Rename Pane…",
-            shortcut: "⌘R",
+            shortcut: hint("⌘R", "Ctrl+Shift+R"),
             enabled: state.has_pane,
         });
     }
@@ -143,26 +144,26 @@ pub(crate) fn sections(state: &MenuState) -> Vec<Vec<Row>> {
             } else {
                 "Switch to Chat"
             },
-            shortcut: "⌘⇧M",
+            shortcut: hint("⌘⇧M", "Ctrl+Shift+M"),
             enabled: true,
         });
     }
     view.push(Row {
         action: MenuAction::LargerText,
         label: "Larger Text",
-        shortcut: "⌘+",
+        shortcut: hint("⌘+", "Ctrl++"),
         enabled: true,
     });
     view.push(Row {
         action: MenuAction::SmallerText,
         label: "Smaller Text",
-        shortcut: "⌘−",
+        shortcut: hint("⌘−", "Ctrl+-"),
         enabled: true,
     });
     view.push(Row {
         action: MenuAction::ResetText,
         label: "Default Text Size",
-        shortcut: "⌘0",
+        shortcut: hint("⌘0", "Ctrl+0"),
         enabled: true,
     });
 
@@ -548,8 +549,17 @@ mod tests {
             ]
         );
         let shortcuts: Vec<&str> = all[1].iter().map(|row| row.shortcut).collect();
-        assert_eq!(shortcuts, vec!["⌘D", "⌘⇧D", "⌘⇧↵", "⌘⇧W", "⌘R"]);
-        assert_eq!(all[2][0].shortcut, "⌘⇧M");
+        assert_eq!(
+            shortcuts,
+            vec![
+                hint("⌘D", "Ctrl+Shift+D"),
+                hint("⌘⇧D", "Ctrl+Alt+D"),
+                hint("⌘⇧↵", "Ctrl+Shift+Enter"),
+                hint("⌘⇧W", "Ctrl+Shift+W"),
+                hint("⌘R", "Ctrl+Shift+R"),
+            ]
+        );
+        assert_eq!(all[2][0].shortcut, hint("⌘⇧M", "Ctrl+Shift+M"));
         assert_eq!(all[3][0].shortcut, "");
     }
 

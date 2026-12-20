@@ -19,7 +19,7 @@ pub const COMPACT_TOOLBAR_WIDTH: f32 = 440.;
 /// status and the working directory keep the room instead.
 pub const FOOTER_HINTS_WIDTH: f32 = 470.;
 /// Width reserved for the sidebar controls when the sidebar is collapsed.
-pub const COLLAPSED_TOOLBAR_INSET: f32 = 92.;
+pub const COLLAPSED_TOOLBAR_INSET: f32 = if cfg!(target_os = "macos") { 92. } else { 16. };
 pub const TOOLBAR_HEIGHT: f32 = 52.;
 pub const FOOTER_HEIGHT: f32 = 46.;
 pub const FILTER_HEIGHT: f32 = 26.;

@@ -57,9 +57,10 @@ pub(super) fn read_loop(
             }
         };
         if matches!(
-            message,
+            &message,
             ServerMessage::ClientShellSnapshot(_) | ServerMessage::PaneSurface(_)
-        ) {
+        ) || matches!(&message, ServerMessage::EndpointControl { kind, .. } if kind == SNAPSHOT_CODEC)
+        {
             started = true;
             let _ = reader.set_read_timeout(None);
         }
@@ -261,6 +262,77 @@ mod tests {
                 assert!(reason.contains("closed") || !reason.is_empty());
             }
             other => panic!("expected the close, got {other:?}"),
+        }
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn an_endpoint_control_snapshot_clears_the_read_timeout_for_empty_sessions() {
+        let (mut peer, reader) = UnixStream::pair().unwrap();
+        reader
+            .set_read_timeout(Some(Duration::from_millis(50)))
+            .unwrap();
+        let (events, received) = unbounded();
+        let (responses, _response_rx) = unbounded();
+        let boot = Arc::new(Mutex::new(String::new()));
+        let handle = std::thread::spawn(move || read_loop(reader, events, responses, boot));
+
+        let empty_snapshot = serde_json::to_string(&ClientShellSnapshot {
+            boot_id: "empty-boot".into(),
+            revision: 1,
+            config_diagnostic: None,
+            product_announcement: None,
+            update_available: None,
+            update_install_command: String::new(),
+            server_keybindings_toml: None,
+            latest_release_notes_available: false,
+            integration_updates_available: false,
+            worktree_directory: String::new(),
+            release_notes: None,
+            focused_workspace_id: None,
+            focused_tab_id: None,
+            focused_pane_id: None,
+            tab_bar_right: Vec::new(),
+            tab_bar_right_separator: String::new(),
+            agent_view_label: None,
+            agent_order: Vec::new(),
+            workspaces: Vec::new(),
+            tabs: Vec::new(),
+            panes: Vec::new(),
+            agents: Vec::new(),
+            commands: Vec::new(),
+        })
+        .unwrap();
+        wire::write_message(
+            &mut peer,
+            &ServerMessage::EndpointControl {
+                kind: SNAPSHOT_CODEC.into(),
+                data: empty_snapshot,
+            },
+        )
+        .unwrap();
+
+        match received.recv_timeout(Duration::from_secs(5)).unwrap() {
+            ClientEvent::Snapshot(snapshot) => {
+                assert_eq!(snapshot.boot_id, "empty-boot");
+                assert!(snapshot.workspaces.is_empty());
+            }
+            other => panic!("expected an empty snapshot, got {other:?}"),
+        }
+
+        // Stay silent past 3x the initial read timeout; the stream must remain open.
+        std::thread::sleep(Duration::from_millis(160));
+        assert!(
+            received.try_recv().is_err(),
+            "empty session must not time out after receiving shell.snapshot.v1"
+        );
+
+        drop(peer);
+        match received.recv_timeout(Duration::from_secs(5)).unwrap() {
+            ClientEvent::Disconnected(reason) => {
+                assert!(reason.contains("closed"), "{reason}");
+            }
+            other => panic!("expected clean socket close, got {other:?}"),
         }
         handle.join().unwrap();
     }

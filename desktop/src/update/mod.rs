@@ -2,6 +2,7 @@
 //! at launch and every six hours; nothing is downloaded or replaced until the
 //! user asks for it. The daemon and `pairfob-chat` have their own updaters.
 
+mod ed25519;
 mod install;
 mod manifest;
 mod version;
@@ -11,8 +12,10 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+pub use ed25519::verify_manifest_signature;
 pub use install::{
-    allowed_base, install as install_build, install_with_current, relaunch, Updated,
+    allowed_base, fetch_manifest, fetch_manifest_with_key, install as install_build,
+    install_with_current, install_with_key, relaunch, Updated,
 };
 pub use manifest::{host_target, File, Manifest, MAX_ARTIFACT, TARGETS};
 pub use version::Version;
@@ -20,6 +23,10 @@ pub use version::Version;
 pub const DEFAULT_BASE: &str = "https://dl.pairfob.com/desktop";
 pub const CHECK_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 pub const RETRY_EVERY: Duration = Duration::from_secs(5 * 60);
+
+/// The Ed25519 release public key embedded at build time (32 hex-encoded bytes).
+/// Builds without it fail closed when checking or installing updates.
+pub const RELEASE_PUBLIC_KEY_HEX: Option<&str> = option_env!("PAIRFOB_RELEASE_PUBLIC_KEY_HEX");
 
 /// The version compiled into this build. Release builds set
 /// `PAIRFOB_DESKTOP_VERSION`; a local `cargo run` reports the crate version.
