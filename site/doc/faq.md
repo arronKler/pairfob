@@ -21,7 +21,9 @@ Install and sign in to AI agents separately on the computer; Pairfob does not in
 
 ## Is this remote desktop?
 
-No. It does not stream pixels, move the mouse, or open your IDE window. It attaches to a session already open on the computer. See [The same screen](/model).
+Primarily, no: day-to-day agent and terminal sessions attach directly to the live Herdr session on your computer without streaming pixels or hijacking your mouse. See [The same screen](/model).
+
+When you do need the whole screen on **macOS 13 or later**, Pairfob also supports opt-in **Remote desktop** over direct P2P. It stays off until you explicitly run `pairfob desktop setup` (or `enable` / `enable-control`) on the Mac and grant macOS Screen Recording (and Accessibility for mouse/keyboard control). View-only or control, optional system audio, and clipboard sync run strictly over the direct P2P connection while the Mac is awake and unlocked — the relay never forwards screen pixels, audio, input, or desktop SDP. See [Access your Mac desktop while away](/install#access-your-mac-desktop-while-away).
 
 ## Are phone capabilities the same as the computer?
 
