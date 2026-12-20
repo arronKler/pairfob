@@ -120,6 +120,7 @@ func (d *dirIndexer) listing() func(string) ([]os.DirEntry, error) {
 // names the current index. A stale index is returned at once; the rebuild runs
 // behind it so no keystroke or page open waits for the filesystem.
 func (d *dirIndexer) snapshot(roots []string, version string) (dirIndexSnapshot, bool) {
+	roots = foldDirIndexRoots(roots)
 	bounds := d.bounds()
 	for {
 		now := d.clock()
@@ -550,5 +551,6 @@ func foldDirIndexRoots(roots []string) []string {
 		}
 		folded = append(kept, root)
 	}
+	sort.Strings(folded)
 	return folded
 }

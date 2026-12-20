@@ -18,6 +18,8 @@ const (
 	operationRetention      = 30 * 24 * time.Hour
 )
 
+var operationNow = time.Now
+
 // operationRecord makes device-scoped mutation IDs replay-safe. Pending rows
 // are durable before a side effect starts; after a crash they resolve to an
 // unknown outcome and are never sent to Herdr again.
@@ -81,7 +83,7 @@ func (e *Engine) executeTrackedMutation(ctx context.Context, deviceID string, se
 			return runtimeapi.Receipt{}, unknownOperationFault(ctx.Err())
 		}
 	}
-	e.pruneExpiredOperationsLocked(time.Now())
+	e.pruneExpiredOperationsLocked(operationNow())
 	if len(e.operations) >= maxRememberedOperations {
 		e.operationMu.Unlock()
 		return runtimeapi.Receipt{}, &runtimeapi.Fault{Code: runtimeapi.CodeRateLimited, Outcome: runtimeapi.OutcomeNotApplied, Retry: runtimeapi.RetryUserOnly, SafeMessage: "operation ledger is full"}
@@ -89,7 +91,7 @@ func (e *Engine) executeTrackedMutation(ctx context.Context, deviceID string, se
 	e.operationSeq++
 	record := &operationRecord{
 		deviceID: deviceID, operationID: operationID, fingerprint: fingerprint,
-		sequence: e.operationSeq, createdAt: time.Now().Unix(), done: make(chan struct{}),
+		sequence: e.operationSeq, createdAt: operationNow().Unix(), done: make(chan struct{}),
 	}
 	e.operations[key] = record
 	if persistErr := e.persistOperationsLocked(); persistErr != nil {
@@ -101,8 +103,12 @@ func (e *Engine) executeTrackedMutation(ctx context.Context, deviceID string, se
 
 	receipt, runErr := run()
 	receipt.OperationID = operationID
+	completedAt := operationNow().Unix()
+	if completedAt < record.createdAt {
+		completedAt = record.createdAt
+	}
 	e.operationMu.Lock()
-	record.receipt, record.err, record.completedAt = receipt, runErr, time.Now().Unix()
+	record.receipt, record.err, record.completedAt = receipt, runErr, completedAt
 	if persistErr := e.persistOperationsLocked(); persistErr != nil {
 		record.receipt = runtimeapi.Receipt{OperationID: operationID, Outcome: runtimeapi.OutcomeUnknown}
 		record.err = unknownOperationFault(persistErr)
@@ -213,6 +219,6 @@ func (e *Engine) restoreOperations(rows []state.Operation) error {
 		record.sequence = e.operationSeq
 		e.operations[row.DeviceID+"\x00"+row.OperationID] = record
 	}
-	e.pruneExpiredOperationsLocked(time.Now())
+	e.pruneExpiredOperationsLocked(operationNow())
 	return nil
 }

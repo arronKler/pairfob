@@ -175,3 +175,53 @@ func TestWriteBudgetKeepsInteractivePriorityWhileDraining(t *testing.T) {
 		t.Fatal("bulk did not resume after reply")
 	}
 }
+
+type strictBudgetConn struct {
+	*gatedBudgetConn
+}
+
+func (c *strictBudgetConn) WriteReady(int) bool { return c.ready.Load() }
+
+func TestSendPokeAndTerminalClosedRespectWriteBudget(t *testing.T) {
+	for _, kind := range []string{"poke", "terminal_closed"} {
+		t.Run(kind, func(t *testing.T) {
+			link := &strictBudgetConn{gatedBudgetConn: newGatedBudgetConn()}
+			e, s, key := establishedSendSession(t, link)
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				if kind == "poke" {
+					e.sendPoke("agent_status", "w0:p1")
+				} else {
+					e.sendTerminalClosed(s, "term_1", "closed")
+				}
+			}()
+			select {
+			case <-link.waiting:
+			case <-time.After(time.Second):
+				t.Fatalf("%s did not wait for write budget", kind)
+			}
+			s.sendMu.Lock()
+			seq := s.s2c.Seq
+			s.sendMu.Unlock()
+			if seq != 0 {
+				t.Fatalf("%s sealed before writable (seq=%d)", kind, seq)
+			}
+			link.ready.Store(true)
+			close(link.release)
+			select {
+			case <-done:
+			case <-time.After(time.Second):
+				t.Fatalf("%s did not resume after writable", kind)
+			}
+			_, frames, _ := link.snapshot()
+			if len(frames) != 1 {
+				t.Fatalf("frames=%d, want 1", len(frames))
+			}
+			rx := &aead.Direction{Key: key, Dir: aead.DirServer}
+			if _, err := aead.Open(rx, s.routeID, frames[0].Payload); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}

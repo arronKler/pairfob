@@ -487,7 +487,7 @@ func (e *Engine) sendPoke(reason, paneID string) {
 		params["pane_id"] = paneID
 	}
 	body, err := json.Marshal(map[string]any{"v": 1, "op": "Poke", "params": params})
-	if err != nil {
+	if err != nil || len(body) > aead.MaxPlaintext {
 		return
 	}
 	e.mu.Lock()
@@ -499,23 +499,25 @@ func (e *Engine) sendPoke(reason, paneID string) {
 	}
 	e.mu.Unlock()
 	for _, s := range sessions {
-		s.sendMu.Lock()
+		if !e.lockOutput(s, len(body), false) {
+			continue
+		}
 		if !s.sendEpochLive() {
-			s.sendMu.Unlock()
+			s.unlockSend(false)
 			continue
 		}
 		e.mu.Lock()
 		active := s.state == "established" && e.sessions[s.routeID] == s && s.s2c != nil
 		e.mu.Unlock()
 		if !active {
-			s.sendMu.Unlock()
+			s.unlockSend(false)
 			continue
 		}
 		payload, err := aead.Seal(s.s2c, s.routeID, body)
 		if err == nil {
 			_ = e.sendSessionFrame(s, envelope.Frame{Version: 1, Typ: envelope.TypFWD, RouteID: s.routeID, Payload: payload})
 		}
-		s.sendMu.Unlock()
+		s.unlockSend(false)
 	}
 }
 

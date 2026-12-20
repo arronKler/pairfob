@@ -45,7 +45,11 @@ type downloadStatusError int
 func (e downloadStatusError) Error() string { return fmt.Sprintf("HTTP %d", int(e)) }
 
 func fetchDownloadText(rawURL string, limit int64) (string, error) {
-	b, err := fetchDownloadBytes(rawURL, limit, downloadPolicy{timeout: updateMetadataTimeout, attempts: 1})
+	return fetchDownloadTextContext(context.Background(), rawURL, limit)
+}
+
+func fetchDownloadTextContext(ctx context.Context, rawURL string, limit int64) (string, error) {
+	b, err := fetchDownloadBytesContext(ctx, rawURL, limit, downloadPolicy{timeout: updateMetadataTimeout, attempts: 1})
 	if err != nil {
 		return "", err
 	}
@@ -79,12 +83,19 @@ func printDownloadProgress(p downloadProgress) {
 }
 
 func fetchDownloadBytes(rawURL string, limit int64, policy downloadPolicy) ([]byte, error) {
+	return fetchDownloadBytesContext(context.Background(), rawURL, limit, policy)
+}
+
+func fetchDownloadBytesContext(ctx context.Context, rawURL string, limit int64, policy downloadPolicy) ([]byte, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if policy.attempts < 1 {
 		policy.attempts = 1
 	}
 	var lastErr error
 	for attempt := 1; attempt <= policy.attempts; attempt++ {
-		payload, err := downloadAttempt(rawURL, limit, policy, attempt)
+		payload, err := downloadAttempt(ctx, rawURL, limit, policy, attempt)
 		if err == nil {
 			return payload, nil
 		}
@@ -93,13 +104,19 @@ func fetchDownloadBytes(rawURL string, limit int64, policy downloadPolicy) ([]by
 			break
 		}
 		if policy.retryDelay > 0 {
-			time.Sleep(policy.retryDelay)
+			timer := time.NewTimer(policy.retryDelay)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return nil, ctx.Err()
+			case <-timer.C:
+			}
 		}
 	}
 	return nil, lastErr
 }
 
-func downloadAttempt(rawURL string, limit int64, policy downloadPolicy, attempt int) (payload []byte, resultErr error) {
+func downloadAttempt(parentCtx context.Context, rawURL string, limit int64, policy downloadPolicy, attempt int) (payload []byte, resultErr error) {
 	started := time.Now()
 	progress := downloadProgress{Attempt: attempt, Attempts: policy.attempts, Total: -1}
 	emit := func(done bool) {
@@ -112,7 +129,7 @@ func downloadAttempt(rawURL string, limit int64, policy downloadPolicy, attempt 
 	}
 	emit(false)
 	defer func() { emit(true) }()
-	ctx, cancel := context.WithCancelCause(context.Background())
+	ctx, cancel := context.WithCancelCause(parentCtx)
 	defer cancel(nil)
 	var idle *time.Timer
 	if policy.idleTimeout > 0 {

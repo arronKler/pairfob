@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"testing"
 	"time"
@@ -353,5 +355,32 @@ func TestDurationEnvFallsBackOnBadValues(t *testing.T) {
 	t.Setenv("PAIRFOB_AUTO_UPDATE_SOAK", "90m")
 	if got := durationEnv("PAIRFOB_AUTO_UPDATE_SOAK", 12*time.Hour); got != 90*time.Minute {
 		t.Fatalf("soak = %v, want 90m", got)
+	}
+}
+
+func TestAutoUpdaterFetchHonorsContext(t *testing.T) {
+	started := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(started)
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+
+	a := newAutoUpdater(nil, &remoteUpdater{base: srv.URL, available: true}, t.TempDir(), nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		_, err := a.fetch(ctx)
+		done <- err
+	}()
+	<-started
+	cancel()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("expected fetch error on cancelled context")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("autoUpdater fetch ignored context cancellation")
 	}
 }

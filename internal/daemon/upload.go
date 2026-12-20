@@ -504,22 +504,12 @@ func (e *Engine) dispatchUpload(s *sess, id, op string, params json.RawMessage) 
 }
 
 // dispatchUploadAdmitted runs a V2 upload RPC whose synchronous admission
-// already happened (pool slot + ticket/barrier captured). The bounded legacy
-// upload disk-I/O pool is still acquired (with the V2 slot already held, so
-// global upload concurrency is bounded twice over); refusal is rate_limited.
+// already happened (dedicated V2 pool slot + ticket/barrier captured). It
+// relies on the dedicated V2 pools (uploadV2WriteSlots / uploadV2ControlSlots)
+// rather than the 4-slot legacy uploadRPCConcurrency pool so waiting V2 writes
+// cannot starve V2 control ops or other V2 writes across predecessor/barrier
+// waits.
 func (e *Engine) dispatchUploadAdmitted(s *sess, id, op string, params json.RawMessage, adm uploadV2Admission) {
-	select {
-	case uploadRPCConcurrency <- struct{}{}:
-	default:
-		// The admission ticket/barrier must settle exactly once even on pool
-		// refusal: settle without advancing the prefix (no write happened).
-		if adm.ticket != nil {
-			adm.entry.pipeline.settleTicket(adm.ticket, 0)
-		}
-		e.replyErr(s, id, "rate_limited", "too many upload operations are already running")
-		return
-	}
-	defer func() { <-uploadRPCConcurrency }()
 	e.processUploadRPCAdmitted(s, id, op, params, adm)
 }
 

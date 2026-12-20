@@ -146,16 +146,12 @@ func (e *Engine) rpcCreateConversation(s *sess, id string, params json.RawMessag
 		e.replyErr(s, id, "invalid_argument", "invalid create conversation params")
 		return
 	}
-	if err := e.pathAllowed(p.Session, p.CWD, false); err != nil {
+	cwd, err := e.allowedPath(p.Session, p.CWD, false)
+	if err != nil {
 		e.replyErr(s, id, "invalid_argument", "cwd is outside allowed local roots")
 		return
 	}
-	canonical, err := resolvedPath(p.CWD)
-	if err != nil {
-		e.replyErr(s, id, "invalid_argument", "cwd cannot be resolved")
-		return
-	}
-	p.CWD = canonical
+	p.CWD = cwd
 	info, err := os.Stat(p.CWD)
 	if err != nil || !info.IsDir() {
 		e.replyErr(s, id, "invalid_argument", "cwd must be an existing accessible directory on this computer")

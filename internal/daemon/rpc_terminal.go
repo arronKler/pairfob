@@ -404,8 +404,10 @@ func (e *Engine) sendTerminalClosed(s *sess, terminalID, reason string) {
 	if err != nil || len(body) > aead.MaxPlaintext {
 		return
 	}
-	s.sendMu.Lock()
-	defer s.sendMu.Unlock()
+	if !e.lockOutput(s, len(body), false) {
+		return
+	}
+	defer s.unlockSend(false)
 	if !s.sendEpochLive() {
 		return
 	}

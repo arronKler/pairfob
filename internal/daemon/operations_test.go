@@ -152,3 +152,39 @@ func TestPaneCreationPreservesTerminalOperationFingerprints(t *testing.T) {
 		}
 	}
 }
+
+func TestOperationLedgerClampsBackwardClock(t *testing.T) {
+	store, err := state.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := time.Unix(1_700_000_200, 0)
+	now := base
+	prev := operationNow
+	operationNow = func() time.Time { return now }
+	t.Cleanup(func() { operationNow = prev })
+
+	engine := NewEngine(nil, nil, runtime.NewFake())
+	engine.Store = store
+	receipt, err := engine.executeTrackedMutation(
+		context.Background(),
+		"dev_12345678",
+		runtime.DefaultSession(),
+		"op_backwardclock0001",
+		runtime.ClosePaneCommand{PaneID: "w0:p1"},
+		func() (runtime.Receipt, error) {
+			now = base.Add(-120 * time.Second)
+			return runtime.Receipt{Outcome: runtime.OutcomeApplied}, nil
+		},
+	)
+	if err != nil || receipt.Outcome != runtime.OutcomeApplied {
+		t.Fatalf("receipt=%+v err=%v", receipt, err)
+	}
+	rows, err := store.LoadOperations()
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("LoadOperations failed: rows=%+v err=%v", rows, err)
+	}
+	if rows[0].Status != "completed" || rows[0].CompletedAt != rows[0].CreatedAt {
+		t.Fatalf("row=%+v, want completed with CompletedAt == CreatedAt", rows[0])
+	}
+}

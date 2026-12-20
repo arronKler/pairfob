@@ -288,3 +288,64 @@ func TestServeRequiresService(t *testing.T) {
 		t.Fatal("nil service accepted")
 	}
 }
+
+func TestHandleConnEnforcesPeerUIDForAllOps(t *testing.T) {
+	svc := &fake{}
+	clientConn, serverConn := net.Pipe()
+	defer clientConn.Close()
+	go handleConn(serverConn, svc)
+	var pipeResp Response
+	if err := json.NewDecoder(clientConn).Decode(&pipeResp); err != nil {
+		t.Fatal(err)
+	}
+	if pipeResp.OK || !strings.Contains(pipeResp.Error, "cannot verify local operator") {
+		t.Fatalf("non-unix conn response = %+v", pipeResp)
+	}
+
+	for name, readCreds := range map[string]func(*net.UnixConn) (int, uint32, error){
+		"foreign_uid": func(*net.UnixConn) (int, uint32, error) {
+			return 1234, uint32(os.Getuid() + 1), nil
+		},
+		"cred_error": func(*net.UnixConn) (int, uint32, error) {
+			return 0, 0, errors.New("ucred failed")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			sock := testSocket(t)
+			ln, err := Listen(sock)
+			if err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan struct{})
+			go func() {
+				_ = serve(ln, svc, readCreds)
+				close(done)
+			}()
+			t.Cleanup(func() {
+				_ = ln.Close()
+				<-done
+			})
+
+			for _, op := range []string{"pair.status", "pair.new", "device.list", "daemon.info"} {
+				rawConn, err := net.Dial("unix", sock)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var rawResp Response
+				decodeErr := json.NewDecoder(rawConn).Decode(&rawResp)
+				_ = rawConn.Close()
+				if decodeErr != nil || rawResp.OK || !strings.Contains(rawResp.Error, "cannot verify local operator") {
+					t.Fatalf("raw op %q: err=%v resp=%+v", op, decodeErr, rawResp)
+				}
+
+				_, err = Call(sock, Request{Op: op})
+				if err == nil || !strings.Contains(err.Error(), "cannot verify local operator") {
+					t.Fatalf("Call op %q succeeded or wrong error: %v", op, err)
+				}
+			}
+		})
+	}
+	if svc.opened != 0 {
+		t.Fatalf("foreign UID invoked service: opened=%d", svc.opened)
+	}
+}

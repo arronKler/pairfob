@@ -403,6 +403,9 @@ func TestCoreCreateConversation(t *testing.T) {
 	fake := newFakeCoreTransport()
 	var run map[string]any
 	fake.handler = func(method string, params json.RawMessage) (any, error) {
+		if method == "templates.list" {
+			return map[string]any{"templates": []any{map[string]any{"name": "codex"}}}, nil
+		}
 		if method == "terminal.run" {
 			_ = json.Unmarshal(params, &run)
 			return map[string]any{"address": "t9", "state": "live"}, nil
@@ -441,15 +444,29 @@ func TestCoreCreateConversation(t *testing.T) {
 
 	invalid := newFakeCoreTransport()
 	invalid.handler = func(method string, params json.RawMessage) (any, error) {
-		if method == "terminal.run" {
-			return nil, &coreRPCError{Kind: "invalid_template", Message: "invalid_template"}
+		if method == "templates.list" {
+			return map[string]any{"templates": []any{map[string]any{"name": "codex"}}}, nil
 		}
 		return coreFakeDefault(method, params)
 	}
-	_, err = newTestCore(t, invalid).Execute(context.Background(), DefaultSession(), "op-create-invalid",
+	receipt, err = newTestCore(t, invalid).Execute(context.Background(), DefaultSession(), "op-create-invalid",
 		CreateConversationCommand{AgentKind: "nope"})
-	if fault, ok := AsFault(err); !ok || fault.Code != CodeUnsupported {
-		t.Fatalf("fault=%+v err=%v", fault, err)
+	if fault, ok := AsFault(err); !ok || fault.Code != CodeUnsupported || receipt.Outcome != OutcomeNotApplied {
+		t.Fatalf("receipt=%+v fault=%+v err=%v", receipt, fault, err)
+	}
+	if runs := invalid.callsOf("terminal.run"); len(runs) != 0 {
+		t.Fatalf("disallowed agent_kind reached terminal.run: %v", runs)
+	}
+
+	noTemplates := newFakeCoreTransport()
+	delete(noTemplates.hello.Methods, "templates.list")
+	receipt, err = newTestCore(t, noTemplates).Execute(context.Background(), DefaultSession(), "op-create-no-templates",
+		CreateConversationCommand{AgentKind: "codex"})
+	if fault, ok := AsFault(err); !ok || fault.Code != CodeUnsupported || receipt.Outcome != OutcomeNotApplied {
+		t.Fatalf("missing templates.list receipt=%+v fault=%+v err=%v", receipt, fault, err)
+	}
+	if runs := noTemplates.callsOf("terminal.run"); len(runs) != 0 {
+		t.Fatalf("terminal.run ran without templates.list: %v", runs)
 	}
 }
 

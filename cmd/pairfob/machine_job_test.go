@@ -172,3 +172,77 @@ func TestMachineLinkJobReportsFailureCodes(t *testing.T) {
 		t.Fatalf("status = %+v", status)
 	}
 }
+
+func TestMachineLinkIdempotentReplayAndConflict(t *testing.T) {
+	_, remote := newFakeMachine(t, false)
+	service := testLinkService(t, remote, buildMachine)
+	first, err := service.Start("dev_owner", "op_replay0000000001", buildMachine.ID, false)
+	if err != nil || first.Phase != "checking" {
+		t.Fatalf("first = %+v, err = %v", first, err)
+	}
+	// Active same-operation replay returns the live job without spawning another.
+	activeReplay, err := service.Start("dev_owner", "op_replay0000000001", buildMachine.ID, false)
+	if err != nil || activeReplay.OperationID != first.OperationID {
+		t.Fatalf("activeReplay = %+v, err = %v", activeReplay, err)
+	}
+	waitLinkPhase(t, service, "dev_owner", "needs_install")
+
+	// Terminal same-operation replay returns the completed state.
+	doneReplay, err := service.Start("dev_owner", "op_replay0000000001", buildMachine.ID, false)
+	if err != nil || doneReplay.Phase != "needs_install" {
+		t.Fatalf("doneReplay = %+v, err = %v", doneReplay, err)
+	}
+	// Reusing the same operation_id with different params conflicts.
+	if _, err := service.Start("dev_owner", "op_replay0000000001", buildMachine.ID, true); err == nil {
+		t.Fatal("reused operation_id with different install flag succeeded")
+	}
+	// Even after another operation starts, the earlier operation_id stays tracked.
+	if _, err := service.Start("dev_owner", "op_replay0000000002", buildMachine.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	waitLinkPhase(t, service, "dev_owner", "paired")
+	priorReplay, err := service.Start("dev_owner", "op_replay0000000001", buildMachine.ID, false)
+	if err != nil || priorReplay.Phase != "needs_install" {
+		t.Fatalf("priorReplay = %+v, err = %v", priorReplay, err)
+	}
+}
+
+func TestValidRemotePairURLAndTTLClamp(t *testing.T) {
+	valid := []string{
+		"https://pairfob.example/pair#c=7K3M9H2P&d=d_84e96fc860788018e276&r=4f7a2c9e1b0d88aa55cc3311abde7001&v=2",
+		"http://127.0.0.1:8787/pair#c=7K3M9H2P&d=d_84e96fc860788018e276&r=4f7a2c9e1b0d88aa55cc3311abde7001&v=2",
+		"http://localhost:8787/pair#c=7K3M9H2P&d=d_84e96fc860788018e276&r=4f7a2c9e1b0d88aa55cc3311abde7001&v=2",
+	}
+	for _, raw := range valid {
+		if !validRemotePairURL(raw) {
+			t.Fatalf("validRemotePairURL rejected %q", raw)
+		}
+	}
+	invalid := []string{
+		"",
+		"javascript:alert(1)",
+		"http://evil.example/pair#c=7K3M9H2P&d=d_84e96fc860788018e276&r=4f7a2c9e1b0d88aa55cc3311abde7001&v=2",
+		"https://user:pass@pairfob.example/pair#c=7K3M9H2P&d=d_84e96fc860788018e276&r=4f7a2c9e1b0d88aa55cc3311abde7001",
+		"https://pairfob.example/other#c=7K3M9H2P&d=d_84e96fc860788018e276&r=4f7a2c9e1b0d88aa55cc3311abde7001",
+		"https://pairfob.example/pair?q=1#c=7K3M9H2P&d=d_84e96fc860788018e276&r=4f7a2c9e1b0d88aa55cc3311abde7001",
+		"https://pairfob.example/pair#c=7K3M9H2P&d=bad&r=4f7a2c9e1b0d88aa55cc3311abde7001",
+	}
+	for _, raw := range invalid {
+		if validRemotePairURL(raw) {
+			t.Fatalf("validRemotePairURL accepted %q", raw)
+		}
+	}
+
+	if got := clampMachineOfferTTL(-10 * time.Second); got != minMachineOfferTTL {
+		t.Fatalf("clamp(-10s) = %v, want %v", got, minMachineOfferTTL)
+	}
+	if got := clampMachineOfferTTL(10 * time.Second); got != minMachineOfferTTL {
+		t.Fatalf("clamp(10s) = %v, want %v", got, minMachineOfferTTL)
+	}
+	if got := clampMachineOfferTTL(120 * time.Second); got != 120*time.Second {
+		t.Fatalf("clamp(120s) = %v, want 120s", got)
+	}
+	if got := clampMachineOfferTTL(24 * time.Hour); got != maxMachineOfferTTL {
+		t.Fatalf("clamp(24h) = %v, want %v", got, maxMachineOfferTTL)
+	}
+}
