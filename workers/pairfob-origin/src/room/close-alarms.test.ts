@@ -35,13 +35,13 @@ test("a closed resume releases its timeout without cancelling pairing expiry", a
   const socket = h.accept("phone").ws!;
   const route = "ab".repeat(16);
   h.core.writeAtt(socket, { ...h.core.att(socket)!, mode: "session", kind: "resumehello", route_id: route });
-  h.store.upsertBind({ route_id: route, kind: "resumehello", created_at: h.clock.t, pair_ref: "" });
   await syncHeapAlarm(h.core);
   expect(await h.store.getAlarm()).toBe(h.clock.t + 15_000);
   await schedule(h.core, "pair_ttl", "pair", h.clock.t + 180_000);
   h.core.onClose(socket);
   await h.core.settleClosedSocket(socket);
-  expect(h.store.listBinds()).toEqual([]);
+  expect(h.core.findByRoute(route)).toBeNull();
+  expect(h.core.att(socket)?.route_id).toBe("");
   expect(h.store.listAlarms().map(row => row.kind)).toEqual(["pair_ttl"]);
   expect(await h.store.getAlarm()).toBe(h.clock.t + 180_000);
 });

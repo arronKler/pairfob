@@ -21,8 +21,18 @@ find_pairfob() {
     return
   fi
 
+  if [ -n "${PAIRFOB_INSTALL_PREFIX:-}" ] && [ -x "$PAIRFOB_INSTALL_PREFIX/pairfob" ]; then
+    printf '%s\n' "$PAIRFOB_INSTALL_PREFIX/pairfob"
+    return
+  fi
+
   if [ -n "${HOME:-}" ] && [ -x "$HOME/.local/bin/pairfob" ]; then
     printf '%s\n' "$HOME/.local/bin/pairfob"
+    return
+  fi
+
+  if [ -x /opt/homebrew/bin/pairfob ]; then
+    printf '%s\n' /opt/homebrew/bin/pairfob
     return
   fi
 
@@ -58,7 +68,7 @@ wait_until_live() {
       return
     fi
     attempt=$((attempt + 1))
-    sleep 0.25
+    sleep 0.25 >/dev/null 2>&1 || sleep 1
   done
   fail "the background service did not become ready; run Pairfob: Check this computer"
 }

@@ -2,6 +2,7 @@
 # Stable identity for the standalone daemon; source from builders/publishers.
 # Keep this identifier and the release team's identity across daemon versions.
 PAIRFOB_MACOS_IDENTIFIER=com.pairfob.daemon
+PAIRFOB_MACOS_CHAT_IDENTIFIER=com.pairfob.chat
 
 # Without a Developer ID, the daemon is signed with the project's self-signed
 # "Pairfob Daemon Signing" certificate. TCC pins that certificate's leaf hash,
@@ -45,9 +46,9 @@ pairfob_prepare_macos_signing() {
 }
 
 pairfob_verify_macos_binary() {
-  local binary="$1" details requirement
+  local binary="$1" identifier="${2:-$PAIRFOB_MACOS_IDENTIFIER}" details requirement
   pairfob_require_macos_signing_host || return 1
-  requirement="anchor apple generic and identifier \"$PAIRFOB_MACOS_IDENTIFIER\" and certificate leaf[field.1.2.840.113635.100.6.1.13] and certificate leaf[subject.OU] = \"$PAIRFOB_MACOS_TEAM_ID\""
+  requirement="anchor apple generic and identifier \"$identifier\" and certificate leaf[field.1.2.840.113635.100.6.1.13] and certificate leaf[subject.OU] = \"$PAIRFOB_MACOS_TEAM_ID\""
   codesign --verify --strict --test-requirement "=$requirement" "$binary" || return 1
   details="$(codesign --display --verbose=4 --requirements - "$binary" 2>&1)" || return 1
   # A valid certificate alone is insufficient if a custom DR pins this build's
@@ -59,11 +60,11 @@ pairfob_verify_macos_binary() {
 }
 
 pairfob_sign_macos_binary() {
-  local binary="$1"
+  local binary="$1" identifier="${2:-$PAIRFOB_MACOS_IDENTIFIER}"
   if [[ "${PAIRFOB_ALLOW_UNSIGNED_MACOS:-0}" == 1 ]]; then
     pairfob_require_adhoc_host || return 1
-    codesign --force --sign - --identifier "$PAIRFOB_MACOS_IDENTIFIER" "$binary" || return 1
-    pairfob_verify_adhoc_binary "$binary"
+    codesign --force --sign - --identifier "$identifier" "$binary" || return 1
+    pairfob_verify_adhoc_binary "$binary" "$identifier"
     return $?
   fi
   if [[ "${PAIRFOB_MACOS_SELF_SIGNED:-0}" == 1 ]]; then
@@ -71,25 +72,33 @@ pairfob_sign_macos_binary() {
     # Address the certificate by hash: name lookup also matches a different
     # certificate with the same common name.
     codesign --force --sign "$PAIRFOB_MACOS_SELF_SIGNED_SHA1" \
-      --identifier "$PAIRFOB_MACOS_IDENTIFIER" --options runtime --timestamp "$binary" || return 1
-    pairfob_verify_self_signed_binary "$binary"
+      --identifier "$identifier" --options runtime --timestamp "$binary" || return 1
+    pairfob_verify_self_signed_binary "$binary" "$identifier"
     return $?
   fi
   codesign --force --sign "$PAIRFOB_MACOS_SIGN_IDENTITY" \
-    --identifier "$PAIRFOB_MACOS_IDENTIFIER" --options runtime --timestamp "$binary" || return 1
-  pairfob_verify_macos_binary "$binary"
+    --identifier "$identifier" --options runtime --timestamp "$binary" || return 1
+  pairfob_verify_macos_binary "$binary" "$identifier"
+}
+
+pairfob_verify_macos_target() {
+  local binary="$1" identifier="${2:-$PAIRFOB_MACOS_IDENTIFIER}"
+  if [[ "${PAIRFOB_ALLOW_UNSIGNED_MACOS:-0}" == 1 ]]; then
+    pairfob_verify_adhoc_binary "$binary" "$identifier" || return 1
+  elif [[ "${PAIRFOB_MACOS_SELF_SIGNED:-0}" == 1 ]]; then
+    pairfob_verify_self_signed_binary "$binary" "$identifier" || return 1
+  else
+    pairfob_verify_macos_binary "$binary" "$identifier" || return 1
+  fi
 }
 
 pairfob_verify_macos_release() {
   local directory="$1" arch
   # Explicit no-certificate publication still verifies both ad-hoc signatures.
   for arch in amd64 arm64; do
-    if [[ "${PAIRFOB_ALLOW_UNSIGNED_MACOS:-0}" == 1 ]]; then
-      pairfob_verify_adhoc_binary "$directory/pairfob-darwin-$arch" || return 1
-    elif [[ "${PAIRFOB_MACOS_SELF_SIGNED:-0}" == 1 ]]; then
-      pairfob_verify_self_signed_binary "$directory/pairfob-darwin-$arch" || return 1
-    else
-      pairfob_verify_macos_binary "$directory/pairfob-darwin-$arch" || return 1
+    pairfob_verify_macos_target "$directory/pairfob-darwin-$arch" "$PAIRFOB_MACOS_IDENTIFIER" || return 1
+    if [[ -e "$directory/pairfob-chat-darwin-$arch" ]]; then
+      pairfob_verify_macos_target "$directory/pairfob-chat-darwin-$arch" "$PAIRFOB_MACOS_CHAT_IDENTIFIER" || return 1
     fi
   done
 }
@@ -113,10 +122,10 @@ pairfob_require_self_signed_identity() {
 # A stable self-signed identity pins the certificate leaf, never a cdhash.
 # Requires an embedded timestamp so the signature outlives the certificate.
 pairfob_verify_self_signed_binary() {
-  local binary="$1" details designated lower pin test_requirement
+  local binary="$1" identifier="${2:-$PAIRFOB_MACOS_IDENTIFIER}" details designated lower pin test_requirement
   pairfob_require_adhoc_host || return 1
   pin="$(printf '%s' "$PAIRFOB_MACOS_SELF_SIGNED_SHA1" | tr '[:upper:]' '[:lower:]')"
-  test_requirement="identifier \"$PAIRFOB_MACOS_IDENTIFIER\" and certificate leaf = H\"$pin\""
+  test_requirement="identifier \"$identifier\" and certificate leaf = H\"$pin\""
   # Evaluate the signing certificate itself, not only the displayed DR: a
   # custom requirement could otherwise name this certificate while the binary
   # is signed by another one.
@@ -125,7 +134,7 @@ pairfob_verify_self_signed_binary() {
   designated="$(printf '%s\n' "$details" | sed -n 's/^designated => //p')"
   lower="$(printf '%s' "$designated" | tr '[:upper:]' '[:lower:]')"
   details=$'\n'"$details"$'\n'
-  if [[ "$details" != *$'\n'"Identifier=$PAIRFOB_MACOS_IDENTIFIER"$'\n'* ||
+  if [[ "$details" != *$'\n'"Identifier=$identifier"$'\n'* ||
         "$details" == *$'\nSignature=adhoc\n'* ||
         "$details" != *$'\nTeamIdentifier=not set'$'\n'* ||
         "$details" != *$'\ndesignated => '* ||
@@ -146,12 +155,12 @@ pairfob_require_adhoc_host() {
 }
 
 pairfob_verify_adhoc_binary() {
-  local binary="$1" details
+  local binary="$1" identifier="${2:-$PAIRFOB_MACOS_IDENTIFIER}" details
   pairfob_require_adhoc_host || return 1
   codesign --verify --strict "$binary" || return 1
   details="$(codesign --display --verbose=4 "$binary" 2>&1)" || return 1
   details=$'\n'"$details"$'\n'
-  if [[ "$details" != *$'\n'"Identifier=$PAIRFOB_MACOS_IDENTIFIER"$'\n'* || "$details" != *$'\nSignature=adhoc\n'* || "$details" != *$'\nTeamIdentifier=not set\n'* ]]; then
+  if [[ "$details" != *$'\n'"Identifier=$identifier"$'\n'* || "$details" != *$'\nSignature=adhoc\n'* || "$details" != *$'\nTeamIdentifier=not set\n'* ]]; then
     echo "expected a valid Pairfob ad-hoc signature: $binary" >&2
     return 1
   fi

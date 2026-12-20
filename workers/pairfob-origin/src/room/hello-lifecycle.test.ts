@@ -200,4 +200,40 @@ describe("pending websocket lifecycle", () => {
     await h.core.alarm();
     expect(h.sockets[0].closed).toBe(false);
   });
+
+  test("duplicate HELLO_CLIENT is rejected in every state without touching alarms or SQL", async () => {
+    const daemonId = "d_" + "fe".repeat(10);
+    const h = makeRoom(daemonId);
+    const daemon = await enrollDaemon(h);
+    await onMessage(h.core, daemon.ws, encodeJSON(Typ.HELLO_DAEMON, ZERO_ROUTE, {
+      v: 2,
+      op: "RegisterDaemon",
+      daemon_id: daemonId,
+      reconnect_token: daemon.token,
+    }));
+
+    // 1) Duplicate in pending hello mode.
+    const pending = h.accept("phone").ws!;
+    await onMessage(h.core, pending, encodeJSON(Typ.HELLO_CLIENT, ZERO_ROUTE, { v: 2, protocol: 2 }));
+    const pendingStats = { ...h.store.stats };
+    await onMessage(h.core, pending, encodeJSON(Typ.HELLO_CLIENT, ZERO_ROUTE, { v: 2, protocol: 2 }));
+    expect(pending.closed).toBe(true);
+    expect(pending.closeReason).toBe("unbound");
+    expect(h.store.stats).toEqual(pendingStats);
+
+    // 2) Duplicate after SESSION_ATTACH (and after SESSION_ESTABLISHED).
+    const session = h.accept("phone").ws!;
+    await onMessage(h.core, session, encodeJSON(Typ.HELLO_CLIENT, ZERO_ROUTE, { v: 2, protocol: 2 }));
+    await onMessage(h.core, session, encodeJSON(Typ.SESSION_ATTACH, ZERO_ROUTE, { v: 2, daemon_id: daemonId }));
+    const bound = session.sent.at(-1)!;
+    expect(h.core.att(session)?.kind).toBe("resumehello");
+    expect(h.core.att(session)?.mode).toBe("session");
+
+    const statsBefore = { ...h.store.stats };
+    await onMessage(h.core, session, encodeJSON(Typ.HELLO_CLIENT, ZERO_ROUTE, { v: 2, protocol: 2 }));
+    expect(session.closed).toBe(true);
+    expect(h.core.att(session)?.route_id).toBe("");
+    expect(h.store.stats).toEqual(statsBefore);
+    void bound;
+  });
 });

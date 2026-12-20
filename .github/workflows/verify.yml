@@ -106,6 +106,24 @@ jobs:
           cache: true
       - run: bash scripts/verify-go.sh --part vuln
 
+  go-macos:
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: "1.26.11"
+          cache: true
+      - name: Verify Darwin CGO Go packages
+        run: |
+          CGO_ENABLED=1 go vet ./internal/remotedesktop ./internal/runtime ./internal/admin ./internal/workspace ./cmd/pairfob
+          CGO_ENABLED=1 go test ./internal/remotedesktop ./internal/runtime ./internal/admin ./internal/workspace ./cmd/pairfob
+
   web-tests:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -310,6 +328,34 @@ jobs:
             ${{ runner.os }}-cargo-v2-
       - run: bash scripts/verify-desktop.sh
 
+  desktop-linux:
+    needs: changes
+    if: needs.changes.outputs.desktop == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install 1.98.0 --profile default --component rustfmt --component clippy
+          rustup default 1.98.0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            desktop/target
+          key: ${{ runner.os }}-cargo-v2-${{ hashFiles('desktop/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-v2-
+      - name: Check and test headless Desktop on Linux
+        run: |
+          cd desktop
+          cargo clippy --no-default-features --all-targets -- -D warnings
+          cargo test --no-default-features
+
   android:
     needs: changes
     if: needs.changes.outputs.mobile == 'true'
@@ -383,12 +429,14 @@ jobs:
       - go-test
       - go-race
       - go-vuln
+      - go-macos
       - web-tests
       - web-static
       - web-build
       - web-workers
       - docs
       - desktop
+      - desktop-linux
       - android
       - ios
       - scripts
@@ -423,8 +471,10 @@ jobs:
             and job_ok("go-test"; "go")
             and job_ok("go-race"; "go")
             and job_ok("go-vuln"; "go")
+            and job_ok("go-macos"; "go")
             and job_ok("docs"; "docs")
             and job_ok("desktop"; "desktop")
+            and job_ok("desktop-linux"; "desktop")
             and job_ok("android"; "mobile")
             and job_ok("ios"; "mobile")
             and .["web-tests"].result == "success"

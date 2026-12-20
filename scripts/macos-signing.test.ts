@@ -31,6 +31,12 @@ function fixture(pin = CERT_SHA1) {
   command("go", 'printf "%s %s %s\\n" "$GOOS" "$GOARCH" "$CGO_ENABLED" >> "$BUILD_CALLS"\nwhile [[ "$1" != -o ]]; do shift; done\nprintf "binary\\n" > "$2"\nchmod +x "$2"');
   command("codesign", `
 printf '%s fail=%s\\n' "$*" "\${SIGN_FAIL:-}" >> "$SIGN_CALLS"
+id=""
+prev=""
+for arg in "$@"; do
+  if [[ "$prev" == "--identifier" ]]; then id="$arg"; break; fi
+  prev="$arg"
+done
 case "$1" in
   --force) if [[ "\${SIGN_FAIL:-}" == sign ]]; then exit 1; fi; printf 'signed\\n' >> "\${!#}" ;;
   --verify) if [[ "\${SIGN_FAIL:-}" == verify ]]; then exit 1; fi ;;
@@ -39,14 +45,20 @@ case "$1" in
     if [[ -z "$kind" ]]; then
       if [[ "\${PAIRFOB_MACOS_SELF_SIGNED:-0}" == 1 ]]; then kind=certificate; else kind=adhoc; fi
     fi
-    echo "Identifier=\${SIGN_IDENTIFIER:-com.pairfob.daemon}"
+    if [[ -z "$id" ]]; then
+      case "\${!#}" in
+        *pairfob-chat-*) id=com.pairfob.chat ;;
+        *) id=com.pairfob.daemon ;;
+      esac
+    fi
+    echo "Identifier=\${SIGN_IDENTIFIER:-$id}"
     if [[ "$kind" != certificate ]]; then echo "Signature=$kind"; fi
     echo 'TeamIdentifier=not set'
     if [[ "\${SIGN_FAIL:-}" != timestamp ]]; then echo 'Timestamp=Oct 28, 2026'; fi
     if [[ "\${SIGN_FAIL:-}" == hash ]]; then echo 'designated => cdhash H"123"';
     elif [[ "$kind" == certificate ]]; then
-      echo "designated => identifier \\"com.pairfob.daemon\\" and certificate leaf = H\\"\${SIGN_CERT_SHA1:-71410343DFD9A3EBE420FEEC337B3AA94AFE6729}\\"";
-    else echo 'designated => identifier "com.pairfob.daemon" and anchor apple generic'; fi ;;
+      echo "designated => identifier \\"$id\\" and certificate leaf = H\\"\${SIGN_CERT_SHA1:-71410343DFD9A3EBE420FEEC337B3AA94AFE6729}\\"";
+    else echo "designated => identifier \\"$id\\" and anchor apple generic"; fi ;;
 esac`);
   const env = {
     ...process.env,
@@ -88,10 +100,12 @@ test("release hashes signed bytes and uses the same identity for both Mac archit
   expect(result.exitCode, result.stderr.toString()).toBe(0);
   const manifest = readFileSync(join(f.env.OUT, "SHA256SUMS"), "utf8");
   for (const os of ["darwin", "linux"]) for (const arch of ["amd64", "arm64"]) {
-    const name = `pairfob-${os}-${arch}`;
-    const data = readFileSync(join(f.env.OUT, name));
-    expect(data.toString()).toBe(os === "darwin" ? "binary\nsigned\n" : "binary\n");
-    expect(manifest).toContain(`${createHash("sha256").update(data).digest("hex")}  ${name}`);
+    for (const product of ["pairfob", "pairfob-chat"]) {
+      const name = `${product}-${os}-${arch}`;
+      const data = readFileSync(join(f.env.OUT, name));
+      expect(data.toString()).toBe(os === "darwin" ? "binary\nsigned\n" : "binary\n");
+      expect(manifest).toContain(`${createHash("sha256").update(data).digest("hex")}  ${name}`);
+    }
   }
   const calls = readFileSync(f.env.SIGN_CALLS, "utf8");
   // Two products per target: the daemon and its pairfob-chat host.
@@ -99,6 +113,7 @@ test("release hashes signed bytes and uses the same identity for both Mac archit
     "darwin amd64 1\ndarwin amd64 1\ndarwin arm64 1\ndarwin arm64 1\nlinux amd64 0\nlinux amd64 0\nlinux arm64 0\nlinux arm64 0\n",
   );
   expect(calls.match(/--identifier com\.pairfob\.daemon --options runtime --timestamp/g)?.length).toBe(2);
+  expect(calls.match(/--identifier com\.pairfob\.chat --options runtime --timestamp/g)?.length).toBe(2);
   expect(calls).toContain('certificate leaf[subject.OU] = "ABCDE12345"');
 }, 60_000);
 
@@ -118,13 +133,16 @@ test("explicit no-certificate release verifies both architectures and hashes sig
   expect(result.exitCode, result.stderr.toString()).toBe(0);
   const manifest = readFileSync(join(f.env.OUT, "SHA256SUMS"), "utf8");
   for (const arch of ["amd64", "arm64"]) {
-    const name = `pairfob-darwin-${arch}`;
-    const data = readFileSync(join(f.env.OUT, name));
-    expect(data.toString()).toBe("binary\nsigned\n");
-    expect(manifest).toContain(`${createHash("sha256").update(data).digest("hex")}  ${name}`);
+    for (const product of ["pairfob", "pairfob-chat"]) {
+      const name = `${product}-darwin-${arch}`;
+      const data = readFileSync(join(f.env.OUT, name));
+      expect(data.toString()).toBe("binary\nsigned\n");
+      expect(manifest).toContain(`${createHash("sha256").update(data).digest("hex")}  ${name}`);
+    }
   }
   const calls = readFileSync(f.env.SIGN_CALLS, "utf8");
   expect(calls.match(/--sign - --identifier com\.pairfob\.daemon/g)?.length).toBe(2);
+  expect(calls.match(/--sign - --identifier com\.pairfob\.chat/g)?.length).toBe(2);
   expect(calls).not.toContain("--timestamp");
   expect(f.run('pairfob_prepare_macos_signing', { ...env, SIGN_HOST: "Linux" }).exitCode).not.toBe(0);
 }, 60_000);
@@ -157,13 +175,16 @@ test("self-signed release signs both Mac architectures with the pinned certifica
   expect(result.exitCode, result.stderr.toString()).toBe(0);
   const calls = readFileSync(f.env.SIGN_CALLS, "utf8");
   expect(calls.match(new RegExp(`--sign ${CERT_SHA1} --identifier com\\.pairfob\\.daemon --options runtime --timestamp`, "g"))?.length).toBe(2);
+  expect(calls.match(new RegExp(`--sign ${CERT_SHA1} --identifier com\\.pairfob\\.chat --options runtime --timestamp`, "g"))?.length).toBe(2);
   expect(calls).not.toContain("Signature=adhoc");
   const manifest = readFileSync(join(f.env.OUT, "SHA256SUMS"), "utf8");
   for (const arch of ["amd64", "arm64"]) {
-    const name = `pairfob-darwin-${arch}`;
-    const data = readFileSync(join(f.env.OUT, name));
-    expect(data.toString()).toBe("binary\nsigned\n");
-    expect(manifest).toContain(`${createHash("sha256").update(data).digest("hex")}  ${name}`);
+    for (const product of ["pairfob", "pairfob-chat"]) {
+      const name = `${product}-darwin-${arch}`;
+      const data = readFileSync(join(f.env.OUT, name));
+      expect(data.toString()).toBe("binary\nsigned\n");
+      expect(manifest).toContain(`${createHash("sha256").update(data).digest("hex")}  ${name}`);
+    }
   }
 }, 60_000);
 

@@ -30,7 +30,7 @@ if [[ "${1:-}" == "--pwa-only" && $# == 2 ]]; then
   exec bash "$ROOT/scripts/verify-web.sh"
 elif [[ "${1:-}" == "--android-only" && $# == 2 ]]; then
   bun "$ROOT/scripts/android-release-scope.ts" "$2"
-  exec bash "$ROOT/scripts/verify-android.sh"
+  PAIRFOB_ANDROID_BASELINE="$2" exec bash "$ROOT/scripts/verify-android.sh"
 elif [[ $# != 0 ]]; then
   echo "usage: $0 [--pwa-only|--android-only <previously-verified-commit>]" >&2
   exit 2

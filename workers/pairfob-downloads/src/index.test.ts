@@ -59,10 +59,38 @@ test("latest.apk fails closed on a missing or invalid manifest", async () => {
   expect(missing.status).toBe(502);
 });
 
-test("preflight grants only the app origin and does not read assets", async () => {
+test("preflight grants only the app origin, reflects cache headers, and does not read assets", async () => {
+  const noAssets = { ASSETS: { fetch: async () => { throw new Error("unexpected asset request"); } } };
   const response = await worker.fetch(new Request("https://dl.pairfob.com/android/beta/latest.json", {
-    method: "OPTIONS", headers: { Origin: "https://localhost" },
-  }), { ASSETS: { fetch: async () => { throw new Error("unexpected asset request"); } } });
+    method: "OPTIONS",
+    headers: {
+      Origin: "https://localhost",
+      "Access-Control-Request-Headers": "cache-control, pragma, x-evil",
+    },
+  }), noAssets);
   expect(response.status).toBe(204);
-  expect(response.headers.get("Access-Control-Allow-Methods")).toBe("GET, OPTIONS");
+  expect(response.headers.get("Access-Control-Allow-Origin")).toBe("https://localhost");
+  expect(response.headers.get("Access-Control-Allow-Methods")).toBe("GET, HEAD, OPTIONS");
+  expect(response.headers.get("Access-Control-Allow-Headers")).toBe("cache-control, pragma");
+  expect(response.headers.get("Vary")).toBe("Origin, Access-Control-Request-Headers");
+
+  const untrusted = await worker.fetch(new Request("https://dl.pairfob.com/android/beta/latest.json", {
+    method: "OPTIONS",
+    headers: { Origin: "https://untrusted.example" },
+  }), noAssets);
+  expect(untrusted.status).toBe(204);
+  expect(untrusted.headers.get("Access-Control-Allow-Origin")).toBeNull();
+  expect(untrusted.headers.get("Access-Control-Allow-Methods")).toBeNull();
+  expect(untrusted.headers.get("Vary")).toBe("Origin");
+});
+
+test("non-GET/HEAD requests are rejected with 405 before reading assets", async () => {
+  const noAssets = { ASSETS: { fetch: async () => { throw new Error("unexpected asset request"); } } };
+  for (const path of ["/android/beta/latest.json", "/android/beta/latest.apk", "/android/beta/pairfob-1.0.0-beta.14-14.apk"]) {
+    for (const method of ["POST", "PUT", "DELETE", "PATCH"]) {
+      const response = await worker.fetch(new Request(`https://dl.pairfob.com${path}`, { method }), noAssets);
+      expect(response.status).toBe(405);
+      expect(response.headers.get("Cache-Control")).toBe("no-store");
+    }
+  }
 });

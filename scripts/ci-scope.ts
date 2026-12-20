@@ -15,7 +15,17 @@ const rootName = (matches: Matcher): Matcher => (path) => !path.includes("/") &&
 
 const RULES: ReadonlyArray<{ matches: Matcher; scopes: readonly Scope[] }> = [
   { matches: (path) => path === ".github" || under(".github")(path), scopes: ALL },
-  { matches: exact("scripts/verify.sh", "scripts/ci-scope.ts", "scripts/ci-scope-baseline.sh", "scripts/ci-scope.test.ts"), scopes: ALL },
+  {
+    matches: exact(
+      "scripts/verify.sh",
+      "scripts/verify-scripts.sh",
+      "scripts/check-source-size.sh",
+      "scripts/ci-scope.ts",
+      "scripts/ci-scope-baseline.sh",
+      "scripts/ci-scope.test.ts",
+    ),
+    scopes: ALL,
+  },
   {
     matches: exact(
       "scripts/release.sh",
@@ -46,17 +56,47 @@ const RULES: ReadonlyArray<{ matches: Matcher; scopes: readonly Scope[] }> = [
   { matches: under("site"), scopes: ["web"] },
   { matches: under("docs"), scopes: ["docs"] },
   { matches: under("desktop"), scopes: ["desktop"] },
-  { matches: exact("scripts/verify-go.sh"), scopes: ["go"] },
+  {
+    matches: (path) =>
+      under("scripts/desktop-latency")(path) ||
+      exact(
+        "scripts/verify-go.sh",
+        "scripts/go-test-shard.ts",
+        "scripts/go-test-shard.test.ts",
+        "scripts/go-test-timings.ts",
+        "scripts/go-test-timings.test.ts",
+        "scripts/go-test-timings.json",
+        "scripts/check-vectors.sh",
+      )(path),
+    scopes: ["go"],
+  },
   {
     matches: exact(
       "scripts/verify-web.sh",
       "scripts/pack-origin-assets.sh",
       "scripts/retain-pwa-assets.ts",
+      "scripts/retain-pwa-assets.test.ts",
+      "scripts/snapshot-pwa-assets.ts",
+      "scripts/snapshot-pwa-assets.test.ts",
+      "scripts/pwa-test-shard.ts",
+      "scripts/pwa-test-shard.test.ts",
+      "scripts/pwa-test-timings.json",
+      "scripts/verify-cache.ts",
+      "scripts/verify-cache.test.ts",
+      "scripts/site-shots.ts",
+      "scripts/build-brand-assets.ts",
+      "scripts/build-og.sh",
       "scripts/selfhost-relay.ts",
       "scripts/selfhost-config.ts",
+      "scripts/selfhost-config.test.ts",
       "scripts/selfhost-pack.ts",
+      "scripts/selfhost-pack.test.ts",
     ),
     scopes: ["web"],
+  },
+  {
+    matches: exact("scripts/verify-android.sh", "scripts/android-provenance.py", "scripts/android-provenance.test.py"),
+    scopes: ["web", "mobile"],
   },
   { matches: exact("scripts/verify-desktop.sh"), scopes: ["desktop"] },
   { matches: under("scripts"), scopes: NONE },

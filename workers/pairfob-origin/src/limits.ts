@@ -12,8 +12,10 @@ let lastSweep = Number.NEGATIVE_INFINITY;
 
 export const LIMITS = {
   enrollIP: { n: 10, windowMs: 60 * 60 * 1000 },
+  rekeyIP: { n: 20, windowMs: 60 * 60 * 1000 },
   intentIP: { n: 10, windowMs: 10 * 60 * 1000 },
   sessionIP: { n: 60, windowMs: 60 * 1000 },
+  ticketUpgradeIP: { n: 60, windowMs: 60 * 1000 },
   eventsIP: { n: 60, windowMs: 60 * 1000 },
 } as const;
 
@@ -57,6 +59,10 @@ export function allowEnrollIP(ip: string, now: number): boolean {
   return allow(`enroll-ip:${ip}`, LIMITS.enrollIP.n, LIMITS.enrollIP.windowMs, now);
 }
 
+export function allowRekeyIP(ip: string, now: number): boolean {
+  return allow(`rekey-ip:${ip}`, LIMITS.rekeyIP.n, LIMITS.rekeyIP.windowMs, now);
+}
+
 export function allowIntentIP(ip: string, now: number): boolean {
   return allow(`intent-ip:${ip}`, LIMITS.intentIP.n, LIMITS.intentIP.windowMs, now);
 }
@@ -65,10 +71,15 @@ export function allowIntentIP(ip: string, now: number): boolean {
  * Budget for `/v2/ws` upgrades that create a pending hello slot: daemons and
  * ticketless clients share one per-IP key, so neither role can spend the other's
  * allowance to fill the room's MAX_PENDING_HELLO. Ticket-bearing client upgrades
- * are bounded by single-use ticket consumption and do not count here.
+ * have their own per-IP budget so daemon reconnects do not starve pairing,
+ * while still preventing unauthenticated ticket floods from waking D1/DOs.
  */
 export function allowSessionIP(ip: string, now: number): boolean {
   return allow(`session-ip:${ip}`, LIMITS.sessionIP.n, LIMITS.sessionIP.windowMs, now);
+}
+
+export function allowTicketUpgradeIP(ip: string, now: number): boolean {
+  return allow(`ticket-ws-ip:${ip}`, LIMITS.ticketUpgradeIP.n, LIMITS.ticketUpgradeIP.windowMs, now);
 }
 
 export function allowEventsIP(ip: string, now: number): boolean {

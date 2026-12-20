@@ -13,12 +13,15 @@ export const PLACEHOLDER_DATABASE_ID = "00000000-0000-0000-0000-000000000001";
 const NAME_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const DOMAIN_RE = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 
+const STUN_URL_RE = /^stuns?:[^/\s?#]+$/i;
+
 export type SelfhostOptions = {
   name: string;
   domain?: string;
   origin?: string;
   databaseId?: string;
   stateDir?: string;
+  iceServers?: string;
   skipBuild: boolean;
   dryRun: boolean;
   noSmoke: boolean;
@@ -112,6 +115,61 @@ function isLoopback(hostname: string): boolean {
   return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "::1" || hostname === "[::1]";
 }
 
+/**
+ * Normalize public STUN-only ICE servers for /api/config. Accepts either a JSON
+ * array of `{ urls }` objects or a comma-separated list of `stun:`/`stuns:`
+ * URLs. Rejects TURN URLs and credentials so static secrets never enter
+ * unauthenticated Worker vars.
+ */
+export function normalizeIceServers(value: string): string {
+  const trimmed = value.trim();
+  if (!trimmed) throw new Error("--ice-servers cannot be empty");
+  if (trimmed.startsWith("[")) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch {
+      throw new Error("--ice-servers JSON is malformed");
+    }
+    if (!Array.isArray(parsed) || parsed.length === 0) {
+      throw new Error("--ice-servers JSON must be a non-empty array");
+    }
+    const out: Array<{ urls: string | string[] }> = [];
+    for (const item of parsed) {
+      if (!item || typeof item !== "object" || Array.isArray(item)) {
+        throw new Error("--ice-servers entries must be objects");
+      }
+      const record = item as Record<string, unknown>;
+      if (record.username !== undefined || record.credential !== undefined) {
+        throw new Error("--ice-servers on /api/config must not include username or credential");
+      }
+      if (typeof record.urls === "string") {
+        const url = record.urls.trim();
+        if (!STUN_URL_RE.test(url)) throw new Error(`--ice-servers allows only stun:/stuns: URLs: ${url}`);
+        out.push({ urls: url });
+      } else if (Array.isArray(record.urls) && record.urls.length > 0) {
+        const urls: string[] = [];
+        for (const u of record.urls) {
+          if (typeof u !== "string" || !STUN_URL_RE.test(u.trim())) {
+            throw new Error(`--ice-servers allows only stun:/stuns: URLs: ${String(u)}`);
+          }
+          urls.push(u.trim());
+        }
+        out.push({ urls });
+      } else {
+        throw new Error("--ice-servers entry is missing valid urls");
+      }
+    }
+    return JSON.stringify(out);
+  }
+  const list = trimmed.split(",").map((part) => part.trim()).filter(Boolean);
+  if (list.length === 0) throw new Error("--ice-servers cannot be empty");
+  for (const url of list) {
+    if (!STUN_URL_RE.test(url)) throw new Error(`--ice-servers allows only stun:/stuns: URLs: ${url}`);
+  }
+  return JSON.stringify(list.map((urls) => ({ urls })));
+}
+
 function takeValue(argv: string[], index: number, inline: string | undefined, flag: string): [string, number] {
   if (inline !== undefined) return [inline, index];
   const next = index + 1;
@@ -169,6 +227,12 @@ export function parseArgs(argv: string[]): ParseResult {
         index = next;
         break;
       }
+      case "--ice-servers": {
+        const [value, next] = takeValue(argv, index, inline, flag);
+        options.iceServers = normalizeIceServers(value);
+        index = next;
+        break;
+      }
       case "--skip-build":
         rejectInline(inline, flag);
         options.skipBuild = true;
@@ -218,6 +282,7 @@ export function buildWranglerConfig(input: {
   migrationsDir: string;
   assetsDir: string;
   domain?: string;
+  iceServers?: string;
   build: string;
 }): SelfhostWranglerConfig {
   const config: SelfhostWranglerConfig = {
@@ -230,7 +295,9 @@ export function buildWranglerConfig(input: {
     vars: {
       BUILD: input.build,
       P2P_OPEN: "1",
+      LEGACY_DAEMON_HEARTBEAT: "1",
       APP_ORIGINS: "https://localhost",
+      ...(input.iceServers ? { ICE_SERVERS: input.iceServers } : {}),
     },
     d1_databases: [
       {

@@ -157,6 +157,11 @@ need() {
 }
 need curl
 need mktemp
+need awk
+if ! command -v sha256sum >/dev/null 2>&1 && ! command -v shasum >/dev/null 2>&1; then
+  echo "install.sh: missing sha256sum or shasum" >&2
+  exit 1
+fi
 
 file_sha256() {
   if command -v sha256sum >/dev/null 2>&1; then
@@ -187,8 +192,17 @@ dl_curl() {
       curl --proto '=https' --proto-redir '=https' -fsSL "$url" "$@"
       ;;
     http://*)
-      host="${url#http://}"
-      host="${host%%/*}"
+      authority="${url#http://}"
+      authority="${authority%%/*}"
+      authority="${authority%%\?*}"
+      authority="${authority%%#*}"
+      case "$authority" in
+        *@*)
+          echo "install.sh: refusing plain http download with credentials in ${url}" >&2
+          return 1
+          ;;
+      esac
+      host="$authority"
       case "$host" in
         \[*\]:*) host="${host#\[}"; host="${host%%]:*}" ;;
         \[*\]) host="${host#\[}"; host="${host%\]}" ;;
@@ -201,7 +215,7 @@ dl_curl() {
           return 1
           ;;
       esac
-      curl -fsSL "$url" "$@"
+      curl --proto '=http' --proto-redir '=http,https' -fsSL "$url" "$@"
       ;;
     *)
       echo "install.sh: unsupported download URL ${url}" >&2
@@ -349,16 +363,25 @@ if [ -x "$legacy" ] && [ ! -L "$legacy" ]; then
 fi
 "${workdir}/${name}" service prepare-install "$dest"
 
-mv "${workdir}/${name}" "$dest"
-chmod 0755 "$dest"
-ln -s pairfob "${workdir}/pairfobd"
-mv -f "${workdir}/pairfobd" "$legacy"
+stage_bin="$(mktemp "${dest}.tmp.XXXXXX")"
+if ! cp "${workdir}/${name}" "$stage_bin" || ! chmod 0755 "$stage_bin" || ! mv -f "$stage_bin" "$dest"; then
+  rm -f "$stage_bin"
+  exit 1
+fi
+stage_link="$(mktemp "${legacy}.tmp.XXXXXX")"
+rm -f "$stage_link"
+if ! ln -s pairfob "$stage_link" || ! mv -f "$stage_link" "$legacy"; then
+  rm -f "$stage_link"
+  exit 1
+fi
 echo "installed ${dest}"
 
 if [ -n "$chat_src" ]; then
-  if mv "$chat_src" "$chat_dest" && chmod 0755 "$chat_dest"; then
+  stage_chat="$(mktemp "${chat_dest}.tmp.XXXXXX")"
+  if cp "$chat_src" "$stage_chat" && chmod 0755 "$stage_chat" && mv -f "$stage_chat" "$chat_dest"; then
     echo "installed ${chat_dest}"
   else
+    rm -f "$stage_chat"
     echo "install.sh: pairfob-chat was not installed; continuing without chat" >&2
   fi
 fi

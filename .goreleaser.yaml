@@ -1,16 +1,16 @@
-# Hosted downloads are the files in dist/dl (see scripts/release.sh).
+# Hosted downloads are the files in dist/daemon (see scripts/release.sh).
 # GitHub Releases upload those same files with gh; see docs/develop.md.
-# This optional GoReleaser configuration does not publish releases.
+# This optional GoReleaser configuration does not publish releases; official
+# releases use scripts/release.sh for VERSION and macOS code signing.
 version: 2
 project_name: pairfob
 builds:
-  - id: pairfob
+  - id: pairfob-linux
     main: ./cmd/pairfob
     binary: pairfob
     env:
       - CGO_ENABLED=0
     goos:
-      - darwin
       - linux
     goarch:
       - amd64
@@ -18,13 +18,64 @@ builds:
     flags:
       - -trimpath
     ldflags:
-      - -s -w -X main.version={{.Version}} -X main.commit={{.ShortCommit}}
+      - -s -w -X main.version={{.Version}} -X main.commit={{.ShortCommit}} -X pairfob/internal/release.PublicKeyHex={{ .Env.PAIRFOB_RELEASE_PUBKEY }}
+  - id: pairfob-darwin
+    main: ./cmd/pairfob
+    binary: pairfob
+    env:
+      - CGO_ENABLED=1
+      - MACOSX_DEPLOYMENT_TARGET=12.0
+      - CGO_CFLAGS=-O2 -g -mmacosx-version-min=12.0
+      - CGO_LDFLAGS=-O2 -g -mmacosx-version-min=12.0
+    goos:
+      - darwin
+    goarch:
+      - amd64
+      - arm64
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -X main.version={{.Version}} -X main.commit={{.ShortCommit}} -X pairfob/internal/release.PublicKeyHex={{ .Env.PAIRFOB_RELEASE_PUBKEY }}
+  - id: pairfob-chat-linux
+    main: ./cmd/pairfob-chat
+    binary: pairfob-chat
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+    goarch:
+      - amd64
+      - arm64
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w
+  - id: pairfob-chat-darwin
+    main: ./cmd/pairfob-chat
+    binary: pairfob-chat
+    env:
+      - CGO_ENABLED=1
+      - MACOSX_DEPLOYMENT_TARGET=12.0
+      - CGO_CFLAGS=-O2 -g -mmacosx-version-min=12.0
+      - CGO_LDFLAGS=-O2 -g -mmacosx-version-min=12.0
+    goos:
+      - darwin
+    goarch:
+      - amd64
+      - arm64
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w
 archives:
   - ids:
-      - pairfob
+      - pairfob-linux
+      - pairfob-darwin
+      - pairfob-chat-linux
+      - pairfob-chat-darwin
     formats:
       - binary
-    name_template: "pairfob-{{ .Os }}-{{ .Arch }}"
+    name_template: "{{ .Binary }}-{{ .Os }}-{{ .Arch }}"
 checksum:
   name_template: SHA256SUMS
   algorithm: sha256
