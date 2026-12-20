@@ -1,3 +1,8 @@
+---
+title: Mac recovery
+description: Wake a sleeping Mac, unlock FileVault, or sign in through your own private recovery console.
+---
+
 # Wake or sign in to a Mac from your phone
 
 Try Remote desktop first if only the display is asleep. For system sleep, a locked account or the startup screen, open **Wake or sign in** in the computer details or offline screen. Save the HTTPS address of your own recovery console. Each browser keeps a separate address for each paired computer. An existing browser-based hardware KVM can also serve as the console.

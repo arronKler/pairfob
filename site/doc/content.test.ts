@@ -285,4 +285,36 @@ describe("user-facing documentation", () => {
     expect(continueEn).toContain("Lock the screen if you want");
     expect(continueEn).toContain("Closing the lid in a bag is not a Pairfob scenario");
   });
+
+  test("covers opt-in Remote Desktop, 23 readers, Session Ruler, and Workspace Media Preview", async () => {
+    const appEn = await Bun.file(new URL("./app.md", import.meta.url)).text();
+    const faqEn = await Bun.file(new URL("./faq.md", import.meta.url)).text();
+    const troubleshootZh = await Bun.file(new URL("./zh/troubleshoot.md", import.meta.url)).text();
+
+    // No obsolete remote-desktop or OpenCode 1.2 contradictions.
+    expect(docs).not.toContain("does not stream pixels");
+    expect(docs).not.toContain("不投屏");
+    expect(docs).not.toContain("opencode 1.2 and later is not read yet");
+    expect(docs).not.toContain("opencode 1.2 及以后的版本暂时读不了");
+    expect(troubleshootZh).not.toContain("固定开发者签名身份");
+    expect(troubleshootZh).toContain("Pairfob Daemon Signing");
+
+    // Opt-in macOS Remote Desktop.
+    expect(faq).toContain("P2P 远程桌面");
+    expect(faqEn).toContain("Remote desktop");
+
+    // 23 transcript readers including OpenCode 1.18.29+ / V2 SQLite.
+    expect(app).toContain("23 种会话读取器");
+    expect(app).toContain("OpenCode（旧版 JSON 及 1.18.29+ / V2 SQLite）");
+    expect(appEn).toContain("23 transcript readers");
+    expect(appEn).toContain("OpenCode (legacy JSON and 1.18.29+ / V2 SQLite)");
+
+    // Session Ruler, Workspace Media Preview, and native app download behavior.
+    expect(app).toContain("**会话位置**标尺");
+    expect(app).toContain("**工作区媒体预览**");
+    expect(app).toContain("原生 Android / iOS App 壳内");
+    expect(appEn).toContain("**Session position** ruler");
+    expect(appEn).toContain("**Workspace Media Preview**");
+    expect(appEn).toContain("native Android/iOS app shell");
+  });
 });

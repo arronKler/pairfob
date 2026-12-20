@@ -12,7 +12,6 @@ export default defineConfig({
   // disableTransition would inject an inline <style> on every switch, which the
   // site CSP (style-src without 'unsafe-inline') blocks.
   appearance: { disableTransition: false },
-  ignoreDeadLinks: true,
   lastUpdated: false,
   markdown: {
     headers: { level: [2, 3] },

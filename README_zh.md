@@ -62,16 +62,18 @@ Pairfob 宿主支持 macOS 和 Linux（Windows 可用浏览器作为第二块屏
 - **审查 Diff、传递文件。** 浏览工作区文件、查看 git 状态和 diff，点任意 diff 行写批注发给 Agent，也可以上传照片、PDF 或其他文件插入草稿。
 - **在画板上管理工作区。** 新建对话、标签页、分屏和 Git worktree，在 **画板** 上直观查看并调整标签页的真实多窗格布局。
 - **多台电脑、多台设备。** 一台手机在公司和家里的电脑之间自由切换，也支持直接纳管通过 SSH 连接的远端机器。
+- **按需开启 P2P 远程桌面（macOS 13+）。** 需要操作整台 Mac 屏幕时，在本机通过 `pairfob desktop setup`（或 `enable` / `enable-control`）显式授权并授予屏幕录制与辅助功能权限即可；画面与键鼠控制、可选系统声音和剪贴板同步严格仅走 P2P 直连。
 - **看多平台订阅余量。** 由电脑本地读取 Claude Code、Codex、Copilot、Cursor、Grok、DeepSeek、Factory、Kiro、OpenCode 等账号的实时剩余额度。
 
 界面支持简体中文和 English。详见[界面怎么用](https://pairfob.com/doc/zh/app)。
 
-## 移动端 App（可选）
+## 桌面端与移动端 App（可选）
 
-手机在 Safari 或 Chrome 里直接打开就能用（添加到主屏幕即全屏 PWA 体验）。如果你更习惯原生壳与本地通知：
+手机在 Safari 或 Chrome 里直接打开就能用（添加到主屏幕即全屏 PWA 体验）；电脑本机也提供原生桌面客户端（`desktop/`，Rust + GPUI），直接附着在本机 Herdr 会话上。如果你更习惯原生移动端壳与本地通知：
 
 - **Android 测试版**：支持 Android 7.0+ 的侧载 APK — 见[Android 测试版](https://pairfob.com/doc/zh/android-beta)与 [GitHub Releases](https://github.com/arronKler/pairfob/releases)。
 - **iOS**：带本地通知的原生 Capacitor 壳正在筹备 TestFlight（源码见 `mobile/ios`）。
+- **桌面端**：基于 Rust + GPUI 的原生桌面客户端（`desktop/`），通过 `herdr-client.sock` 连接本机 Herdr 会话。
 
 ## 安全与一键自托管
 
@@ -113,6 +115,7 @@ pairfob --loopback-------------->  Herdr 会话运行时
 | `internal/` | 配对、端到端加密会话、RPC、额度读取器、Agent 日志与运行时适配 |
 | `pwa/` | 手机 / 平板 / 桌面自适应 Web 应用与 `/demo` 在线试玩（React + TypeScript） |
 | `workers/pairfob-origin` | 中继服务：Cloudflare Worker + Durable Object |
+| `workers/pairfob-downloads` | daemon、Android 测试版和桌面端产物下载服务（`dl.pairfob.com`） |
 | `site/` | 主页和[文档](https://pairfob.com/doc/zh/)源码 |
 | `proto/` | 冻结的信封格式、RPC schema 和跨语言测试向量 |
 | `mobile/` | 可选的 Android & iOS Capacitor 原生壳 |
