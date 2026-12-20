@@ -49,7 +49,7 @@ func handleProcess(conn net.Conn, svc Service, req Request) bool {
 	if !ok {
 		return true
 	}
-	_, uid, err := readPeerCredentials(u)
+	_, uid, err := peerCredentials(u)
 	if err != nil || uid != uint32(os.Getuid()) {
 		_ = json.NewEncoder(conn).Encode(errResult(errors.New("cannot verify local operator")))
 		return true
