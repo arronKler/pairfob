@@ -3,6 +3,28 @@ import { ProtocolError } from "./errors";
 import { isRecord } from "./session-message";
 
 export type DesktopQuality = "balanced" | "detail" | "motion";
+export type DesktopSource = {
+  id: string;
+  name: string;
+  width: number;
+  height: number;
+  primary: boolean;
+  active: boolean;
+};
+export type DesktopSourcesResult = {
+  sources: DesktopSource[];
+  switchable: boolean;
+};
+export type DesktopSelectSourceResult = {
+  source_id: string;
+  display: string;
+  width: number;
+  height: number;
+};
+export type DesktopQualityResult = {
+  quality: DesktopQuality;
+  audio: boolean;
+};
 export type DesktopEvent =
   | { kind: "move"; x: number; y: number }
   | { kind: "down" | "up"; x: number; y: number; button: "left" | "right" | "middle" }
@@ -15,6 +37,30 @@ export type DesktopEvent =
 export const MAX_DESKTOP_CLIPBOARD_BYTES = 256 * 1024;
 
 export type DesktopObservation = { rtp_time: number; healthy: boolean; encode_ms?: number };
+
+function isDesktopQuality(value: unknown): value is DesktopQuality {
+  return value === "balanced" || value === "detail" || value === "motion";
+}
+
+function isDesktopDimension(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0;
+}
+
+function readDesktopSource(raw: unknown): DesktopSource {
+  if (!isRecord(raw) || typeof raw.id !== "string" || !raw.id || typeof raw.name !== "string"
+    || !isDesktopDimension(raw.width) || !isDesktopDimension(raw.height)
+    || typeof raw.primary !== "boolean" || typeof raw.active !== "boolean") {
+    throw new ProtocolError("bad_response");
+  }
+  return {
+    id: raw.id,
+    name: raw.name,
+    width: raw.width,
+    height: raw.height,
+    primary: raw.primary,
+    active: raw.active,
+  };
+}
 
 export function readDesktopObservation(reply: unknown): DesktopObservation | undefined {
   if (!isRecord(reply) || !("rtp_time" in reply)) return;
@@ -57,15 +103,30 @@ export function bindDesktop(current: () => DesktopTransport | null) {
     return transport.rpc(op, params, timeout);
   };
   return {
-    async open(sdp: string, control: boolean, audio: boolean, quality: DesktopQuality) {
+    async open(sdp: string, control: boolean, audio: boolean, quality: DesktopQuality, display?: string) {
       const previous = closing.get(transport);
       if (previous) await previous;
       if (closed) throw new ProtocolError("disconnected");
       opened = true;
-      const result = await rpc("DesktopOpen", { operation_id: id, sdp, control, audio, quality }, 65_000);
+      const params = {
+        operation_id: id,
+        sdp,
+        control,
+        audio,
+        quality,
+        ...(display ? { display } : {}),
+      };
+      const result = await rpc("DesktopOpen", params, 65_000);
       if (!isRecord(result) || typeof result.sdp !== "string" || typeof result.display !== "string"
         || result.control !== control || result.audio !== audio) throw new ProtocolError("bad_response");
-      return { sdp: result.sdp, display: result.display };
+      if (result.source_id !== undefined && typeof result.source_id !== "string") throw new ProtocolError("bad_response");
+      if (result.quality !== undefined && !isDesktopQuality(result.quality)) throw new ProtocolError("bad_response");
+      return {
+        sdp: result.sdp,
+        display: result.display,
+        ...(typeof result.source_id === "string" && result.source_id ? { source_id: result.source_id } : {}),
+        ...(isDesktopQuality(result.quality) ? { quality: result.quality } : {}),
+      };
     },
     async ping(observe = false, keyframe = false): Promise<DesktopObservation | undefined | void> {
       const params = { desktop_id: id, ...(observe && { observe: true }), ...(observe && keyframe && { keyframe: true }) };
@@ -94,6 +155,50 @@ export function bindDesktop(current: () => DesktopTransport | null) {
       }
       await rpc("DesktopClipboardWrite", { desktop_id: id, operation_id: createOperationID(), text }, 5000);
     },
+    async sources(): Promise<DesktopSourcesResult> {
+      if (closed) throw new ProtocolError("disconnected");
+      const result = await rpc("DesktopSources", {}, 5000);
+      if (!isRecord(result) || !Array.isArray(result.sources) || typeof result.switchable !== "boolean") {
+        throw new ProtocolError("bad_response");
+      }
+      return {
+        sources: result.sources.map(readDesktopSource),
+        switchable: result.switchable,
+      };
+    },
+    async selectSource(sourceId: string): Promise<DesktopSelectSourceResult> {
+      if (closed) throw new ProtocolError("disconnected");
+      const result = await rpc("DesktopSelectSource", {
+        desktop_id: id,
+        operation_id: createOperationID(),
+        source_id: sourceId,
+      }, 7000);
+      if (!isRecord(result) || typeof result.source_id !== "string" || !result.source_id
+        || typeof result.display !== "string"
+        || !isDesktopDimension(result.width) || !isDesktopDimension(result.height)) {
+        throw new ProtocolError("bad_response");
+      }
+      return {
+        source_id: result.source_id,
+        display: result.display,
+        width: result.width,
+        height: result.height,
+      };
+    },
+    async setQuality(opts: { quality?: DesktopQuality; audio?: boolean }): Promise<DesktopQualityResult> {
+      if (closed) throw new ProtocolError("disconnected");
+      const params = {
+        desktop_id: id,
+        operation_id: createOperationID(),
+        ...(opts.quality !== undefined ? { quality: opts.quality } : {}),
+        ...(opts.audio !== undefined ? { audio: opts.audio } : {}),
+      };
+      const result = await rpc("DesktopSetQuality", params, 7000);
+      if (!isRecord(result) || !isDesktopQuality(result.quality) || typeof result.audio !== "boolean") {
+        throw new ProtocolError("bad_response");
+      }
+      return { quality: result.quality, audio: result.audio };
+    },
     async close() {
       if (closed) return;
       closed = true;
@@ -105,11 +210,20 @@ export function bindDesktop(current: () => DesktopTransport | null) {
   };
 }
 export type DesktopRPC = {
-  open(sdp: string, control: boolean, audio: boolean, quality: DesktopQuality): Promise<{ sdp: string; display: string }>;
+  open(
+    sdp: string,
+    control: boolean,
+    audio: boolean,
+    quality: DesktopQuality,
+    display?: string,
+  ): Promise<{ sdp: string; display: string; source_id?: string; quality?: DesktopQuality }>;
   ping(observe?: boolean, keyframe?: boolean): Promise<DesktopObservation | undefined | void>;
   input(event: DesktopEvent): Promise<unknown>;
   close(): Promise<void>;
   restart?(sdp: string): Promise<{ sdp: string }>;
   clipboardRead?(): Promise<string>;
   clipboardWrite?(text: string): Promise<void>;
+  sources?(): Promise<DesktopSourcesResult>;
+  selectSource?(sourceId: string): Promise<DesktopSelectSourceResult>;
+  setQuality?(opts: { quality?: DesktopQuality; audio?: boolean }): Promise<DesktopQualityResult>;
 };

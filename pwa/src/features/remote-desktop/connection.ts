@@ -2,7 +2,14 @@ import { waitForDirectICE } from "../../lib/protocol/direct-peer";
 import { ProtocolError } from "../../lib/protocol/errors";
 import { directIceServers } from "../../lib/protocol/ice-servers";
 import { DesktopInputQueue } from "./input-queue";
-import type { DesktopEvent, DesktopQuality, DesktopRPC } from "../../lib/protocol/remote-desktop";
+import type {
+  DesktopEvent,
+  DesktopQuality,
+  DesktopQualityResult,
+  DesktopRPC,
+  DesktopSelectSourceResult,
+  DesktopSourcesResult,
+} from "../../lib/protocol/remote-desktop";
 import { t } from "../../lib/i18n";
 
 import { DesktopFrameHealth } from "./frame-health";
@@ -25,6 +32,8 @@ export class DesktopConnection {
   private restartAbort: AbortController | null = null;
   private restartAttemptedForOutage = false;
   private restartUnsupported = false;
+  private negotiatedAudio = false;
+  private reconfigureUnsupported = false;
   private input: DesktopInputQueue;
   private checkingFrames = false;
   private health = new DesktopFrameHealth(performance.now());
@@ -102,9 +111,15 @@ export class DesktopConnection {
     };
   }
 
-  async start(control: boolean, audio: boolean, quality: DesktopQuality, approved: (name: string) => void) {
+  async start(
+    control: boolean,
+    audio: boolean,
+    quality: DesktopQuality,
+    approved: (name: string, meta?: { sourceId?: string; quality?: DesktopQuality }) => void,
+    display?: string,
+  ) {
     try {
-      await this.openMedia(control, audio, quality, approved);
+      await this.openMedia(control, audio, quality, approved, display);
     } catch (error) {
       // Closing a pending offer, answer or play() may reject its promise after
       // the host has already supplied the authoritative end to the same viewer.
@@ -112,7 +127,14 @@ export class DesktopConnection {
     }
   }
 
-  private async openMedia(control: boolean, audio: boolean, quality: DesktopQuality, approved: (name: string) => void) {
+  private async openMedia(
+    control: boolean,
+    audio: boolean,
+    quality: DesktopQuality,
+    approved: (name: string, meta?: { sourceId?: string; quality?: DesktopQuality }) => void,
+    display?: string,
+  ) {
+    this.negotiatedAudio = audio;
     this.peer.addTransceiver("video", { direction: "recvonly" });
     if (audio) this.peer.addTransceiver("audio", { direction: "recvonly" });
     await this.peer.setLocalDescription(await this.peer.createOffer());
@@ -121,12 +143,12 @@ export class DesktopConnection {
     const offer = this.peer.localDescription;
     if (!offer || !offer.sdp.includes("a=candidate:")) throw new Error(t("desktop.direct"));
     this.requested = true;
-    const result = await this.rpc.open(offer.sdp, control, audio, quality);
+    const result = await this.rpc.open(offer.sdp, control, audio, quality, display);
     if (this.stopped || this.ending) return;
     this.mediaOpened = true;
     await this.peer.setRemoteDescription({ type: "answer", sdp: result.sdp });
     if (this.stopped || this.ending) return;
-    approved(result.display);
+    approved(result.display, { sourceId: result.source_id, quality: result.quality });
     this.control = control;
     this.health = new DesktopFrameHealth(performance.now());
     const frame: VideoFrameRequestCallback = (now, metadata) => {
@@ -301,6 +323,54 @@ export class DesktopConnection {
     if (!this.control) throw new ProtocolError("forbidden");
     if (!this.rpc.clipboardWrite) throw new ProtocolError("unsupported");
     await this.rpc.clipboardWrite(text);
+  }
+
+  get canListSources() {
+    return !this.stopped && !this.ending && this.mediaOpened && Boolean(this.rpc.sources);
+  }
+
+  async listSources(): Promise<DesktopSourcesResult | null> {
+    if (this.stopped || this.ending || !this.mediaOpened || !this.rpc.sources) return null;
+    try {
+      return await this.rpc.sources();
+    } catch (error) {
+      if (error instanceof ProtocolError && (error.code === "unknown_op" || error.code === "unsupported")) {
+        return null;
+      }
+      throw error;
+    }
+  }
+
+  async selectSource(sourceId: string): Promise<DesktopSelectSourceResult> {
+    if (this.stopped || this.ending || !this.mediaOpened) throw new ProtocolError("disconnected");
+    if (!this.rpc.selectSource) throw new ProtocolError("unsupported");
+    if (this.control) this.input.release();
+    try {
+      return await this.rpc.selectSource(sourceId);
+    } catch (error) {
+      if (error instanceof ProtocolError && error.code === "unknown_op") {
+        this.reconfigureUnsupported = true;
+      }
+      throw error;
+    }
+  }
+
+  async setQuality(opts: { quality?: DesktopQuality; audio?: boolean }): Promise<DesktopQualityResult> {
+    if (this.stopped || this.ending || !this.mediaOpened) throw new ProtocolError("disconnected");
+    if (opts.audio === true && !this.negotiatedAudio) {
+      throw new ProtocolError("conflict", "audio track not negotiated");
+    }
+    if (this.reconfigureUnsupported || !this.rpc.setQuality) {
+      throw new ProtocolError("unsupported");
+    }
+    try {
+      return await this.rpc.setQuality(opts);
+    } catch (error) {
+      if (error instanceof ProtocolError && (error.code === "unknown_op" || error.code === "unsupported")) {
+        this.reconfigureUnsupported = true;
+      }
+      throw error;
+    }
   }
 
   private abortIceRestart() {

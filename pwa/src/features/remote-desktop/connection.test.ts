@@ -328,3 +328,81 @@ test("a recovered network completes the restart offer already received by the Ma
   expect(connection.send(down)).toBe(true);
   expect(failures).toEqual([]);
 });
+
+test("listSources, selectSource, and setQuality handle hot switching, input release, and negotiated audio checks", async () => {
+  const qualityCalls: Array<{ quality?: string; audio?: boolean }> = [];
+  const selectedIds: string[] = [];
+  const { sent } = await open({
+    sources: async () => ({
+      switchable: true,
+      sources: [
+        { id: "d1", name: "Built-in", width: 3456, height: 2234, primary: true, active: true },
+        { id: "d2", name: "Studio", width: 5120, height: 2880, primary: false, active: false },
+      ],
+    }),
+    selectSource: async sourceId => {
+      selectedIds.push(sourceId);
+      return { source_id: sourceId, display: "Studio", width: 5120, height: 2880 };
+    },
+    setQuality: async opts => {
+      qualityCalls.push(opts);
+      return { quality: opts.quality ?? "balanced", audio: opts.audio ?? false };
+    },
+  });
+
+  const listed = await connection.listSources();
+  expect(listed?.switchable).toBe(true);
+  expect(listed?.sources).toHaveLength(2);
+
+  // selectSource releases held input in control mode and returns new display info.
+  const switched = await connection.selectSource("d2");
+  expect(switched).toEqual({ source_id: "d2", display: "Studio", width: 5120, height: 2880 });
+  expect(selectedIds).toEqual(["d2"]);
+  expect(sent.map(e => e.kind)).toEqual(["release"]);
+
+  // Hot quality switch succeeds without reopening.
+  expect(await connection.setQuality({ quality: "detail" })).toEqual({ quality: "detail", audio: false });
+  expect(qualityCalls).toEqual([{ quality: "detail" }]);
+
+  // Enabling audio when PeerConnection opened with audio=false fails with conflict before hitting RPC.
+  await expect(connection.setQuality({ audio: true })).rejects.toMatchObject({ code: "conflict" });
+  expect(qualityCalls).toHaveLength(1);
+  connection.close();
+
+  // When opened WITH audio=true, toggling audio off and back on works hot.
+  const audioCalls: Array<{ quality?: string; audio?: boolean }> = [];
+  const viewSent: DesktopEvent[] = [];
+  connection = new DesktopConnection({
+    open: async () => ({ display: "display", sdp: "answer" }),
+    close: async () => {},
+    input: async e => { viewSent.push(e); },
+    ping: async () => {},
+    selectSource: async sourceId => ({ source_id: sourceId, display: "Studio", width: 5120, height: 2880 }),
+    setQuality: async opts => {
+      audioCalls.push(opts);
+      return { quality: opts.quality ?? "balanced", audio: opts.audio ?? true };
+    },
+  }, video, () => {});
+  await connection.start(false, true, "balanced", () => {});
+  // View-only selectSource does NOT send DesktopInput release.
+  await connection.selectSource("d2");
+  expect(viewSent).toEqual([]);
+  expect(await connection.setQuality({ audio: false })).toEqual({ quality: "balanced", audio: false });
+  expect(await connection.setQuality({ audio: true })).toEqual({ quality: "balanced", audio: true });
+  expect(audioCalls).toEqual([{ audio: false }, { audio: true }]);
+});
+
+test("older daemon unknown_op/unsupported makes listSources return null and caches reconfigureUnsupported", async () => {
+  let setQualityCalls = 0;
+  await open({
+    sources: async () => { throw new ProtocolError("unknown_op", "unknown op"); },
+    setQuality: async () => {
+      setQualityCalls++;
+      throw new ProtocolError("unknown_op", "unknown op");
+    },
+  });
+  expect(await connection.listSources()).toBeNull();
+  await expect(connection.setQuality({ quality: "motion" })).rejects.toMatchObject({ code: "unknown_op" });
+  await expect(connection.setQuality({ quality: "detail" })).rejects.toMatchObject({ code: "unsupported" });
+  expect(setQualityCalls).toBe(1);
+});

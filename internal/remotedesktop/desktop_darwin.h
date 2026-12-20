@@ -14,7 +14,10 @@ void PFProbeDisplay(SCContentFilter *filter, SCStreamConfiguration *config, disp
 void PFObserveCapture(uint64_t token) API_AVAILABLE(macos(13.0));
 void PFEncoderFeedback(BOOL keyframe, NSInteger bitrate);
 void PFStartCapture(SCDisplay *display, NSString *quality, BOOL audio, void (^ready)(NSError *)) API_AVAILABLE(macos(13.0));
+void PFReconfigureCapture(SCDisplay *display, NSString *quality, BOOL audio, void (^completion)(NSError *)) API_AVAILABLE(macos(13.0));
 BOOL PFPrepareAudio(void);
+void PFSetAudioEnabled(BOOL enabled);
+void PFResetAudio(void);
 void PFAudioFrame(CMSampleBufferRef sample);
 NSString *PFDisplayUUID(NSScreen *screen);
 int pfClipboardRead(const char *name, char **outText, size_t *outLen, size_t maxBytes);

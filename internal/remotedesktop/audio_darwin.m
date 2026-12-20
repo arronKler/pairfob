@@ -1,5 +1,6 @@
 #import "desktop_darwin.h"
 #import <AudioToolbox/AudioToolbox.h>
+#import <stdatomic.h>
 
 // ScreenCaptureKit delivers float PCM in variable-sized, potentially planar buffers.
 // The Opus encoder consumes interleaved stereo at a fixed 20 ms packet duration.
@@ -8,6 +9,17 @@ static float pendingPCM[960 * 2];
 static UInt32 pendingFrames;
 // All audio callbacks run on the serial capture queue.
 static BOOL stopped;
+static atomic_bool audioEnabled = true;
+
+void PFSetAudioEnabled(BOOL enabled) {
+    atomic_store(&audioEnabled, enabled ? true : false);
+}
+
+void PFResetAudio(void) {
+    pendingFrames = 0;
+    if (converter) AudioConverterReset(converter);
+}
+
 static void stopAudio(NSString *reason) {
     if (stopped) return;
     stopped = YES;
@@ -18,6 +30,11 @@ static void stopAudio(NSString *reason) {
 static const OSStatus needInput = 'pfin';
 
 BOOL PFPrepareAudio(void) {
+    if (converter) {
+        pendingFrames = 0;
+        stopped = NO;
+        return AudioConverterReset(converter) == noErr;
+    }
     AudioStreamBasicDescription pcm = {
         .mSampleRate = 48000, .mFormatID = kAudioFormatLinearPCM,
         .mFormatFlags = kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked,
@@ -30,6 +47,8 @@ BOOL PFPrepareAudio(void) {
     if (AudioConverterNew(&pcm, &opus, &converter) != noErr) return NO;
     UInt32 bitrate = 96000;
     AudioConverterSetProperty(converter, kAudioConverterEncodeBitRate, sizeof(bitrate), &bitrate);
+    pendingFrames = 0;
+    stopped = NO;
     return YES;
 }
 
@@ -73,7 +92,7 @@ static void appendPCM(const float *left,const float *right,size_t frames) {
 }
 
 void PFAudioFrame(CMSampleBufferRef sample) {
-    if (stopped) return;
+    if (stopped || !atomic_load(&audioEnabled)) return;
     const AudioStreamBasicDescription *format = CMAudioFormatDescriptionGetStreamBasicDescription(CMSampleBufferGetFormatDescription(sample));
     if (!format || format->mSampleRate != 48000 || format->mChannelsPerFrame != 2 ||
         format->mFormatID != kAudioFormatLinearPCM || format->mBitsPerChannel != 32 ||

@@ -17,6 +17,7 @@ void PFReleaseButtons(void) { abort(); }
 void PFObserveCapture(uint64_t token) { abort(); }
 void PFEncoderFeedback(BOOL keyframe, NSInteger bitrate) { abort(); }
 void PFStartCapture(SCDisplay *display, NSString *quality, BOOL audio, void (^ready)(NSError *)) { abort(); }
+void PFReconfigureCapture(SCDisplay *display, NSString *quality, BOOL audio, void (^completion)(NSError *)) { abort(); }
 
 static size_t writeDuringStartup(const void *data,size_t size,size_t count,FILE *file) {
     if (testStartup) {

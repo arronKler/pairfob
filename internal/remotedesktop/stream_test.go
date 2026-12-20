@@ -1,7 +1,11 @@
 package remotedesktop
 
 import (
+	"bufio"
+	"bytes"
 	"context"
+	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -170,5 +174,169 @@ func TestEventValidSupportsKeyDownAndKeyUp(t *testing.T) {
 				t.Fatalf("Valid() = %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestLocalHostOpenRejectsUnauthorizedDisplay(t *testing.T) {
+	if !Supported() {
+		t.Skip("macOS native desktop required")
+	}
+	h := LocalHost{Dir: t.TempDir()}
+	if err := h.save(nil, true, "view", "uuid-only"); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := h.Open(context.Background(), "phone", Request{
+		SDP:     "v=0\r\n",
+		Quality: "balanced",
+		Display: "uuid-other",
+	})
+	if !errors.Is(err, ErrDisplayForbidden) {
+		t.Fatalf("Open with unauthorized display = %v, want ErrDisplayForbidden", err)
+	}
+}
+
+func TestPumpMediaDeliversControlWhileDisconnected(t *testing.T) {
+	var records bytes.Buffer
+	// Write a video record (kind 4) followed by a control reply (kind 5) while pc is NOT connected.
+	writeRec := func(kind byte, pts uint64, payload []byte) {
+		records.WriteByte(kind)
+		binary.Write(&records, binary.BigEndian, uint32(len(payload)))
+		binary.Write(&records, binary.BigEndian, pts)
+		records.Write(payload)
+	}
+	writeRec(4, 1000, make([]byte, 32))
+	replyJSON := []byte(`{"ok":true,"display":"Studio","source_id":"uuid-2","width":2560,"height":1440}`)
+	writeRec(5, 42, replyJSON)
+
+	p := &mediaPeer{pc: &webrtc.PeerConnection{}}
+	var gotSeq uint64
+	var gotBody []byte
+	pumpMediaWithControl(bufio.NewReader(&records), p, func(seq uint64, b []byte) {
+		gotSeq = seq
+		gotBody = append([]byte(nil), b...)
+	})
+	if gotSeq != 42 || !bytes.Equal(gotBody, replyJSON) {
+		t.Fatalf("control reply = (%d, %q), want (42, %q)", gotSeq, gotBody, replyJSON)
+	}
+}
+
+func TestLocalStreamSelectSourceAndSetQuality(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	// Helper routine simulating host_darwin.m stdin/stdout control replies.
+	s := &localStream{
+		peer: &mediaPeer{
+			feedback: newVideoFeedback("balanced"),
+		},
+		ctx:            ctx,
+		done:           make(chan struct{}),
+		controlCh:      make(chan map[string]any, 4),
+		pending:        make(map[uint64]chan controlReply),
+		activeSourceID: "uuid-1",
+		quality:        "balanced",
+		audio:          false,
+	}
+
+	// Audio not negotiated: SetQuality(Audio=true) fails immediately without messaging helper.
+	wantAudio := true
+	if _, err := s.SetQuality(ctx, QualityRequest{Audio: &wantAudio}); !errors.Is(err, ErrAudioNotNegotiated) {
+		t.Fatalf("SetQuality(audio=true) without track = %v, want ErrAudioNotNegotiated", err)
+	}
+	if len(s.controlCh) != 0 {
+		t.Fatal("SetQuality sent control message despite unnegotiated audio")
+	}
+
+	// Start mock helper responder.
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case cmd := <-s.controlCh:
+				seq := cmd["reconfigure"].(uint64)
+				if sel, ok := cmd["select_display"].(string); ok {
+					if sel == "forbidden-id" {
+						raw, _ := json.Marshal(controlReply{OK: false, Error: "display not authorized"})
+						s.deliverControl(seq, raw)
+						continue
+					}
+					raw, _ := json.Marshal(controlReply{
+						OK:       true,
+						SourceID: sel,
+						Display:  "Studio Display",
+						Width:    2560,
+						Height:   1440,
+					})
+					s.deliverControl(seq, raw)
+					continue
+				}
+				q := "balanced"
+				if v, ok := cmd["quality"].(string); ok {
+					q = v
+				}
+				a := false
+				if v, ok := cmd["audio"].(bool); ok {
+					a = v
+				}
+				raw, _ := json.Marshal(controlReply{OK: true, Quality: q, Audio: a})
+				s.deliverControl(seq, raw)
+			}
+		}
+	}()
+
+	// SelectSource updates ActiveSourceID and requests a keyframe.
+	selRes, err := s.SelectSource(ctx, "uuid-2")
+	if err != nil {
+		t.Fatalf("SelectSource: %v", err)
+	}
+	if selRes.SourceID != "uuid-2" || selRes.Display != "Studio Display" || selRes.Width != 2560 || selRes.Height != 1440 {
+		t.Fatalf("unexpected SelectSourceResult: %+v", selRes)
+	}
+	if got := s.ActiveSourceID(); got != "uuid-2" {
+		t.Fatalf("ActiveSourceID = %q, want uuid-2", got)
+	}
+	select {
+	case <-s.peer.feedback.keyframes:
+	default:
+		t.Fatal("SelectSource did not request a keyframe")
+	}
+
+	// Unauthorized display maps to ErrDisplayForbidden.
+	if _, err := s.SelectSource(ctx, "forbidden-id"); !errors.Is(err, ErrDisplayForbidden) {
+		t.Fatalf("unauthorized SelectSource = %v, want ErrDisplayForbidden", err)
+	}
+
+	// SetQuality updates quality + videoFeedback ceiling, and supports audio toggle when track exists.
+	audioTrack, err := webrtc.NewTrackLocalStaticSample(
+		webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeOpus, ClockRate: 48000, Channels: 2},
+		"system", "desktop",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.peer.audio = audioTrack
+
+	qRes, err := s.SetQuality(ctx, QualityRequest{Quality: "detail", Audio: &wantAudio})
+	if err != nil {
+		t.Fatalf("SetQuality(detail, audio=true): %v", err)
+	}
+	if qRes.Quality != "detail" || !qRes.Audio {
+		t.Fatalf("unexpected QualityResult: %+v", qRes)
+	}
+	s.peer.feedback.mu.Lock()
+	gotCeiling := s.peer.feedback.ceiling
+	s.peer.feedback.mu.Unlock()
+	if gotCeiling != 12000000 {
+		t.Fatalf("feedback ceiling = %d, want 12000000", gotCeiling)
+	}
+
+	muteAudio := false
+	qRes, err = s.SetQuality(ctx, QualityRequest{Audio: &muteAudio})
+	if err != nil {
+		t.Fatalf("SetQuality(audio=false): %v", err)
+	}
+	if qRes.Audio {
+		t.Fatalf("expected Audio=false, got %+v", qRes)
 	}
 }

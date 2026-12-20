@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { ChevronLeft, Clipboard, GripVertical, Hand, Keyboard, Pointer, Power, SlidersHorizontal, ZoomIn, ZoomOut } from "lucide-react";
+import { ChevronLeft, Clipboard, FolderOpen, GripVertical, Hand, Keyboard, Pointer, Power, SlidersHorizontal, Volume2, VolumeX, ZoomIn, ZoomOut } from "lucide-react";
 import { t } from "../../lib/i18n";
 import { Button } from "../../shared/ui/primitives";
 import type { DesktopPopoverKind } from "./desktop-popovers";
@@ -12,12 +12,16 @@ type DesktopHudProps = {
   touchMode: DesktopTouchMode;
   zoom: number;
   imeOpen: boolean;
+  audioActive?: boolean;
+  muted?: boolean;
   rttMs?: number;
   showBackAndPower: boolean;
   attentionCount?: number;
   activePopover?: DesktopPopoverKind | null;
   onBack?: () => void;
   onOpenAttention?: () => void;
+  onOpenFiles?: () => void;
+  onToggleMute?: () => void;
   onTogglePopover?: (kind: DesktopPopoverKind) => void;
   onToggleTouchMode: () => void;
   onRightClick: () => void;
@@ -37,12 +41,16 @@ export function DesktopHud({
   touchMode,
   zoom,
   imeOpen,
+  audioActive = false,
+  muted = false,
   rttMs,
   showBackAndPower,
   attentionCount = 0,
   activePopover = null,
   onBack,
   onOpenAttention,
+  onOpenFiles,
+  onToggleMute,
   onTogglePopover,
   onToggleTouchMode,
   onRightClick,
@@ -207,6 +215,29 @@ export function DesktopHud({
           {zoom > 1 ? <ZoomOut size={14} aria-hidden="true" /> : <ZoomIn size={14} aria-hidden="true" />}
           <span>{zoomLabel}</span>
         </Button>
+
+        {audioActive && onToggleMute && (
+          <Button
+            className={`rd-fp-btn${muted ? "" : " is-active"}`}
+            onClick={onToggleMute}
+            aria-label={t("desktop.mute")}
+            aria-pressed={muted}
+            title={t("desktop.mute")}
+          >
+            {muted ? <VolumeX size={14} aria-hidden="true" /> : <Volume2 size={14} aria-hidden="true" />}
+          </Button>
+        )}
+
+        {showBackAndPower && onOpenFiles && (
+          <Button
+            className="rd-fp-btn"
+            onClick={onOpenFiles}
+            aria-label={t("desktop.files")}
+            title={t("desktop.files")}
+          >
+            <FolderOpen size={14} aria-hidden="true" />
+          </Button>
+        )}
 
         {showBackAndPower && onTogglePopover && (
           <>

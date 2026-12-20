@@ -2,6 +2,7 @@ import {
   ChevronLeft,
   Clipboard,
   Eye,
+  FolderOpen,
   Keyboard,
   Maximize2,
   Minimize2,
@@ -37,6 +38,7 @@ type DesktopTopBarProps = {
   onBack?: () => void;
   onToggleRail?: () => void;
   onOpenAttention?: () => void;
+  onOpenFiles?: () => void;
   onSwitchMode: (next: DesktopMode) => void;
   onTogglePopover: (kind: DesktopPopoverKind) => void;
   onToggleMute: () => void;
@@ -64,6 +66,7 @@ export function DesktopTopBar({
   onBack,
   onToggleRail,
   onOpenAttention,
+  onOpenFiles,
   onSwitchMode,
   onTogglePopover,
   onToggleMute,
@@ -179,6 +182,18 @@ export function DesktopTopBar({
               title={t("desktop.mute")}
             >
               {muted ? <VolumeX size={15} aria-hidden="true" /> : <Volume2 size={15} aria-hidden="true" />}
+            </Button>
+          )}
+
+          {onOpenFiles && (
+            <Button
+              className={`rd-tb-btn${compact ? " is-icon" : ""}`}
+              onClick={onOpenFiles}
+              aria-label={t("desktop.files")}
+              title={t("desktop.files")}
+            >
+              <FolderOpen size={compact ? 17 : 15} aria-hidden="true" />
+              {!compact && !touchUi && <span>{t("desktop.files")}</span>}
             </Button>
           )}
 

@@ -328,3 +328,36 @@ test("phone portrait view-only desktop hides the disabled touchpad so the video 
   expect(appRoot().querySelector(".rd-touch-dock")).toBeNull();
   expect(appRoot().querySelector(".rd-floating-hud")).not.toBeNull();
 });
+
+test("quick Files jump on DesktopRoute opens workspace files for the active pane without PTY resize and hides when no pane is open", async () => {
+  const calls: string[] = [];
+  act(() => {
+    seedApp(calls);
+    pointerState = { fine: true, coarse: false };
+    happy.happyDOM.setWindowSize({ width: 1440, height: 900 });
+    selectPane("");
+    setScreen("desktop");
+    mountApp();
+  });
+  await act(async () => {
+    await new Promise((done) => setTimeout(done, 30));
+  });
+  // No open pane -> Files button hidden
+  expect(appRoot().querySelector(`button[aria-label="${t("desktop.files")}"]`)).toBeNull();
+
+  // Select pane -> Files button appears and navigates to workspace without terminalResize
+  await act(async () => {
+    selectPane("w1:p1");
+    commitView();
+    await new Promise((done) => setTimeout(done, 20));
+  });
+  const filesBtn = appRoot().querySelector<HTMLButtonElement>(`button[aria-label="${t("desktop.files")}"]`)!;
+  expect(filesBtn).not.toBeNull();
+  await act(async () => {
+    filesBtn.click();
+    await new Promise((done) => setTimeout(done, 20));
+  });
+  expect(currentScreen()).toBe("workspace");
+  expect(openPaneId()).toBe("w1:p1");
+  expect(calls).not.toContain("terminalResize");
+});

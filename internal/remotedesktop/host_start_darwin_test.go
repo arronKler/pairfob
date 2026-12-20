@@ -13,7 +13,7 @@ import (
 func TestHelperFlushesDisplayBeforeMedia(t *testing.T) {
 	exe := filepath.Join(t.TempDir(), "host-start")
 	cmd := exec.Command("xcrun", "clang", "-fblocks", "testdata/host_start.m", "-framework", "Cocoa",
-		"-framework", "ApplicationServices", "-framework", "ScreenCaptureKit", "-framework", "IOKit", "-o", exe)
+		"-framework", "Carbon", "-framework", "ApplicationServices", "-framework", "ScreenCaptureKit", "-framework", "IOKit", "-o", exe)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("compile: %v: %s", err, out)
 	}

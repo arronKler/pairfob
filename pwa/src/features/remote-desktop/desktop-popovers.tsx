@@ -1,6 +1,6 @@
 import { X } from "lucide-react";
 import { t } from "../../lib/i18n";
-import type { DesktopEvent, DesktopQuality } from "../../lib/protocol/remote-desktop";
+import type { DesktopEvent, DesktopQuality, DesktopSource } from "../../lib/protocol/remote-desktop";
 import { Button } from "../../shared/ui/primitives";
 import { DesktopClipboardPopover } from "./desktop-clipboard-popover";
 import type { DesktopMetricSample } from "./desktop-metrics";
@@ -13,11 +13,18 @@ type PopoversProps = {
   sample: DesktopMetricSample | null;
   quality: DesktopQuality;
   displayName: string;
+  sources?: readonly DesktopSource[];
+  sourcesSwitchable?: boolean;
+  activeSourceId?: string;
+  switchingDisplay?: boolean;
+  switchingQuality?: boolean;
+  reconfigureError?: string;
   mode: DesktopMode;
   canControl: boolean;
   audioSupported: boolean;
   audioEnabled: boolean;
   onClose: () => void;
+  onSelectSource?: (sourceId: string) => void;
   onSwitchQuality: (q: DesktopQuality) => void;
   onSwitchMode: (m: DesktopMode) => void;
   onToggleAudio: () => void;
@@ -50,11 +57,18 @@ export function DesktopPopovers({
   sample,
   quality,
   displayName,
+  sources = [],
+  sourcesSwitchable = false,
+  activeSourceId = "",
+  switchingDisplay = false,
+  switchingQuality = false,
+  reconfigureError = "",
   mode,
   canControl,
   audioSupported,
   audioEnabled,
   onClose,
+  onSelectSource,
   onSwitchQuality,
   onSwitchMode,
   onToggleAudio,
@@ -119,6 +133,9 @@ export function DesktopPopovers({
   }
 
   if (open === "quality") {
+    const canSwitchDisplays = Boolean(sourcesSwitchable && sources.length > 1 && onSelectSource);
+    const activeSource = sources.find(s => (activeSourceId ? s.id === activeSourceId : s.active)) ?? sources[0];
+
     return (
       <div className="rd-popover" role="dialog" aria-label={t("desktop.qualityAudio")}>
         <div className="rd-pop-head">
@@ -135,6 +152,7 @@ export function DesktopPopovers({
               className={`rd-pop-option${quality === option.id ? " is-selected" : ""}`}
               onClick={() => onSwitchQuality(option.id)}
               aria-pressed={quality === option.id}
+              disabled={switchingQuality}
             >
               <span className="rd-pop-opt-title">{t(option.labelKey)}</span>
               <span className="rd-pop-opt-sub">{t(option.descKey)}</span>
@@ -162,11 +180,45 @@ export function DesktopPopovers({
           </div>
         )}
 
-        {displayName && (
+        {canSwitchDisplays ? (
+          <div className="rd-pop-display">
+            <div className="rd-pop-display-row">
+              <span>{t("desktop.displays")}</span>
+              {switchingDisplay && <span className="rd-pop-muted">{t("desktop.displaySwitching")}</span>}
+            </div>
+            <div className="rd-display-list" role="group" aria-label={t("desktop.displays")}>
+              {sources.map(source => {
+                const isActive = activeSourceId ? source.id === activeSourceId : source.active;
+                return (
+                  <Button
+                    key={source.id}
+                    className={`rd-pop-display-opt${isActive ? " is-selected" : ""}`}
+                    onClick={() => { if (!isActive) onSelectSource?.(source.id); }}
+                    aria-pressed={isActive}
+                    disabled={switchingDisplay}
+                  >
+                    <span className="rd-pop-display-name">
+                      <span>{source.name}</span>
+                      {source.primary && <span className="rd-pop-badge">{t("desktop.displayPrimary")}</span>}
+                    </span>
+                    {source.width > 0 && source.height > 0 && (
+                      <span className="rd-pop-display-res">{source.width}×{source.height}</span>
+                    )}
+                  </Button>
+                );
+              })}
+            </div>
+          </div>
+        ) : (activeSource || displayName) && (
           <div className="rd-pop-display">
             <div className="rd-pop-display-row">
               <span>{t("desktop.displayActive")}</span>
-              <b>{displayName}</b>
+              <b>
+                {activeSource?.name || displayName}
+                {activeSource && activeSource.width > 0 && activeSource.height > 0
+                  ? ` · ${activeSource.width}×${activeSource.height}`
+                  : ""}
+              </b>
             </div>
             <div className="rd-pop-hint">{t("desktop.displayNote")}</div>
           </div>
@@ -179,6 +231,7 @@ export function DesktopPopovers({
               className={`rd-pop-chip${audioEnabled ? " is-selected" : ""}`}
               onClick={onToggleAudio}
               aria-pressed={audioEnabled}
+              disabled={switchingQuality}
             >
               {audioEnabled ? t("desktop.audioOn") : t("desktop.audioOff")}
             </Button>
@@ -186,6 +239,10 @@ export function DesktopPopovers({
             <span className="rd-pop-muted">{t("desktop.audioUnavailable")}</span>
           )}
         </div>
+
+        {reconfigureError && (
+          <div className="rd-pop-error" role="alert">{reconfigureError}</div>
+        )}
       </div>
     );
   }

@@ -4,7 +4,9 @@
 
 UU 远程提供的多屏、手柄、按键映射、文件传输、远程唤醒和隐私屏可作为体验参照。Pairfob 的优先级是从正在处理的机器一键进入桌面，可靠地完成点击、拖动、输入中文和切屏。游戏支持还需要相对鼠标、帧间隔稳定和主机侧手柄设备，不能凭播放器支持高帧率就宣布完成。[网易 UU 远程](https://adl.netease.com/d/g/uuremote/c/brand_broadcast1)
 
-当前工作区已接入 macOS 13+ 被控端和机器页入口。启用方式、四个已实现的 RPC 和媒体格式见[远程桌面协议](../proto/remote-desktop.md)。[浏览器验收夹具](../pwa/qa/README.md#remote-desktop)使用合成画面，便于复查直连、音视频、输入、缩放和断连。此前手机记录的 P95 109.4 ms 来自独立延迟原型；正式链路的操作到画面延迟待真机测量。
+当前工作区已完整接入 macOS 13+ 被控端与三端 PWA 桌面视图（底部标签／宽屏左栏／电脑设置入口），并实现了全部 10 个直连 P2P 桌面 RPC：`DesktopOpen`、`DesktopPing`、`DesktopInput`、`DesktopClose`、`DesktopRestart`、`DesktopClipboardRead`、`DesktopClipboardWrite`、`DesktopSources`、`DesktopSelectSource`、`DesktopSetQuality`（协议细节见[远程桌面协议](../proto/remote-desktop.md)）。已落地能力包括：`"all"` 多显示器授权与会话内热切显示器、画质档位与系统声音热重配、硬件键盘长按连发（autorepeat）、VideoToolbox `PrioritizeEncodingSpeedOverQuality` 低延迟编码速度提示、Mac 顶部菜单栏 `Pairfob ●` 及全局紧急停止快捷键 `⌃⌥⌘⎋`（`Control-Option-Command-Esc`）、手机／平板「触控板」与「直接点按」双指捏合缩放及放大平移、双向手动文本剪贴板（256 KiB 上限）、短暂断网自动 ICE 恢复、外接电源防休眠（`pairfob desktop standby-on` / `standby-off`）与独立 Mac 恢复控制台，以及可选的自建 STUN/TURN 配置。[浏览器验收夹具](../pwa/qa/README.md#remote-desktop)使用合成画面，便于复查直连、音视频、输入、缩放和断连。
+
+尚未实现、留待后续里程碑的部分：Windows / Linux 被控端采集与输入、多观看者并发及独立的控制权申请／释放仲裁（`DesktopControlAcquire` / `DesktopControlRelease`）、120fps / 4K / HDR 与游戏向输入（指针锁定／相对鼠标、手柄与触屏映射）、隐私屏与无线副屏／虚拟显示器，以及正式链路的真机物理 LED／光电二极管端到端延迟与跨 NAT 现网压测基线（此前手机记录的 P95 109.4 ms 来自独立延迟原型）。
 
 ## 一次远控会话怎么建立
 
@@ -30,7 +32,7 @@ Pairfob PWA ─ 原有配对及直连升级 ─ Worker / DaemonRoom ─ daemon
 
 ### Relay 成本如何验收
 
-给定相同的基础 Pairfob 会话和同一恢复策略，打开桌面、看半小时、移动鼠标或上传文件应产生 **0 个桌面专属 Worker 请求、0 条桌面 relay 消息、0 字节桌面 payload**。不部署 TURN、SFU、录制存储、桌面心跳或诊断上报服务。所有桌面请求在客户端**入发送队列前和出队时**校验已绑定的直连 epoch；通用 RPC 恢复队列不得携带它们。daemon 按实际入口再次拒绝 relay 上的桌面操作。Worker 继续只转发不透明帧。
+给定相同的基础 Pairfob 会话和同一恢复策略，打开桌面、看半小时、移动鼠标或上传文件应产生 **0 个桌面专属 Worker 请求、0 条桌面 relay 消息、0 字节桌面 payload**。官方实例不部署 TURN、SFU、录制存储、桌面心跳或诊断上报服务；需要穿越受限网络的操作员可通过可选配置接入自建 STUN/TURN，但不经过 Pairfob Worker / Relay。所有桌面请求在客户端**入发送队列前和出队时**校验已绑定的直连 epoch；通用 RPC 恢复队列不得携带它们。daemon 按实际入口再次拒绝 relay 上的桌面操作。Worker 继续只转发不透明帧。
 
 沿用现有直连尝试次数和退避；点击桌面不会开第二个 relay socket，或为了桌面在 relay 上持续轮询。若两端 NAT 或防火墙阻止直连，展示「这两个网络之间无法直连」，允许更换网络后重试，也可返回终端。首次连接、普通恢复以及更多用户使用产品带来的基础信令仍可能影响总账单。取消媒体中转保证的是每分钟远控不会在 relay 累积流量。[Durable Objects 计费维度](https://developers.cloudflare.com/durable-objects/platform/pricing/)
 
@@ -71,16 +73,20 @@ Pairfob PWA ─ 原有配对及直连升级 ─ Worker / DaemonRoom ─ daemon
 
 ## 协议、授权与资源回收
 
-下面的名称用于评审。实现时在 proto/ 增加独立说明，为新操作添加严格 schema；现有操作字段、HKDF、AAD、DeviceHello、v1 envelope 与 v2 mux 全部沿用。媒体使用标准 DTLS-SRTP，信任根来自已认证直连内传递的双向 SDP；媒体连接只协商允许的轨道和方向。
+以下汇总协议操作与当前实现状态。所有操作沿用现有字段、HKDF、AAD、DeviceHello、v1 envelope 与 v2 mux；媒体使用标准 DTLS-SRTP，信任根来自已认证直连内传递的双向 SDP，媒体连接只协商允许的轨道和方向。
 
-| 拟新增操作 | 必要输入与约束 |
-| --- | --- |
-| DesktopSources | 已建立直连并通过查看策略，返回允许的源、几何版本、编码和声音能力 |
-| DesktopOpen | 新 operation_id、source_id、请求的权限、接收能力及 SDP offer。使用持久授权校验访问范围，返回失败或短时 desktop_id。媒体启动后 answer 绑定本次 desktop_id、两个端点指纹与当前 route epoch |
-| DesktopControlAcquire / Release | 新 operation_id，独立控制授权，授予单写者控制代次；原控制者退出时由主机清理所持按键 |
-| DesktopInput | desktop_id、控制代次、序号、几何版本、operation_id 和有界 typed events；daemon 检查权限、重复／过期批、位置、频率和文本上限。局部注入失败即释放已按键并报告 unknown_outcome，只刷新状态 |
-| DesktopSelectSource / SetQuality / Close | 修改使用新 operation_id；切源重新检查授权，结束须同时关闭采集、音轨、输入和媒体连接 |
-| DesktopStatus / 租约 | 只走绑定直连；客户端前台、画面健康时续租。建议每 500 ms 续控制租约，连续 1.5 s 无续租由本地独立看门狗松键并停控；观看资源也设短时到期。限额、超时均由原型校准 |
+| 操作 | 状态 | 必要输入与约束 |
+| --- | --- | --- |
+| `DesktopSources` | 已实现 | 已建立直连并通过查看策略，返回本机授权范围内的可用显示器列表（含 `"all"` 多显示器授权场景） |
+| `DesktopOpen` | 已实现 | 新 `operation_id`、recvonly SDP offer、控制／声音开关与画质档位；按持久化授权校验范围并返回短时 `desktop_id` 与 answer，同设备新开可抢占旧槽位 |
+| `DesktopPing` | 已实现 | 绑定直连的租约续期与可选帧观测（`observe` / `keyframe` / `rtp_time` / `encode_ms`），驱动静帧保活与停滞检测 |
+| `DesktopInput` | 已实现 | `desktop_id`、严格递增序号、`operation_id` 和有界事件（含 `keydown`/`keyup` 硬件键连发、`move`/`down`/`up`/`scroll`/`text`/`key`/`release`）；背压与异常时松键并拒绝重放 |
+| `DesktopRestart` | 已实现 | 媒体链路短暂中断时在既有 `desktop_id` 上完成 ICE 重启协商，无需重开整条采集与会话 |
+| `DesktopSelectSource` | 已实现 | 使用新 `operation_id` 在已授权的多显示器间热切换采集目标，重新校验授权并释放按键 |
+| `DesktopSetQuality` | 已实现 | 使用新 `operation_id` 在会话内热切换画质档位（均衡／文字清晰／流畅）及系统声音开关，VideoToolbox 启用 `PrioritizeEncodingSpeedOverQuality` 速度优先提示 |
+| `DesktopClipboardRead` / `DesktopClipboardWrite` | 已实现 | 用户手动触发的双向纯文本剪贴板同步（256 KiB 上限，无后台轮询；写入需控制权限） |
+| `DesktopClose` | 已实现 | 使用新 `operation_id` 结束采集、音轨、输入与媒体连接并回收资源，同时支持从 Mac 菜单栏 `Pairfob ●` 或全局热键 `⌃⌥⌘⎋` 主动停流 |
+| `DesktopControlAcquire` / `Release` | 后续里程碑 | 多观看者并发下的独立单写者控制权申请／释放仲裁；当前单槽位模型由 `DesktopOpen` 的 `control` 权限直接授予 |
 
 每次操作由 daemon 将 desktop_id 与实际已认证的设备、会话、直连 epoch、允许源和授权范围匹配；仅持有 ID 不构成访问权。SDP 上限沿用 64 KiB，限制协商并发、媒体方向、候选类型和轨道数。权限撤销须主动终止现存流，不能等下一次输入；控制端失去首帧、卡死或隐藏后停止续控制租约。主机屏锁、显示器拔出、热切换用户由本地监听处理，立即停止发送旧桌面帧。主机可关闭无人值守授权，也可解绑单台设备。诊断只在端侧保存粗粒度时长、编解码、帧率、错误和启停审计；屏幕、按键文本、剪贴板、SDP 和地址不写日志。
 
@@ -113,6 +119,8 @@ Pairfob PWA ─ 原有配对及直连升级 ─ Worker / DaemonRoom ─ daemon
 | C　办公发布 | 多屏切换、系统音频、剪贴板、直连文件入口和自适应画质，按主机本地开关灰度 | 跨网络直连成功率与失败分布、旧 PWA／daemon 互通、断网恢复、并发传文件时键入和终端均可用、资源归零。发布已验证机型和性能区间 |
 | D　游戏与更多平台 | Windows 被控、相对鼠标、手柄与按键布局，高刷／原生播放器；Linux 依 portal 能力逐步开放 | 每个平台用同一物理测量法重测；只发布通过测试的输入设备、显示模式及应用组合 |
 
-代码落点建议：cmd/pairfob 管理 PeerConnection 和媒体 RTP，internal/daemon 管授权、operation ledger 和资源回收；独立主机采集模块持有 OS 句柄和编码器，避免 Herdr Runtime 接口携带桌面语义。pwa/src/lib/protocol 持有绑定直连的客户端，pwa/src/features/remote-desktop 实现画布与工具栏，机器路由负责入口。手机壳只在浏览器出现已量化的输入或呈现瓶颈时添加原生桥。发布包须包括可验证的组件版本、稳定签名和卸载路径；关闭主机功能即可停止新会话并回收活动会话。
+代码落点：cmd/pairfob 与 internal/remotedesktop 负责 PeerConnection、媒体 RTP、macOS 采集／编码、插电保活（`standby-on`/`standby-off`）、菜单栏停止与全局热键 `⌃⌥⌘⎋`；internal/daemon 管授权、operation ledger、10 个桌面 RPC 调度和资源回收，避免 Herdr Runtime 接口携带桌面语义；scripts/mac-recovery/ 提供可选独立 Mac 恢复控制台。pwa/src/lib/protocol 持有绑定直连的客户端，pwa/src/features/remote-desktop 实现画布、触控板与直接点按捏合缩放平移、剪贴板、诊断与工具栏。手机壳只在浏览器出现已量化的输入或呈现瓶颈时添加原生桥。发布包须包括可验证的组件版本、稳定签名和卸载路径；关闭主机功能即可停止新会话并回收活动会话。
+
+当前已交付 macOS 13+ 单观看者办公发布主干能力（阶段 B/C 的核心实现）；后续工作聚焦阶段 D 及跨环境验收：Windows / Linux 被控端、多观看者并发与独立控制权仲裁、120fps / 4K / HDR 与游戏输入（指针锁定／相对鼠标、手柄）、隐私屏与虚拟显示器，以及真机物理 LED／光电二极管延迟测量和跨 NAT 现网压测。
 
 验收增加协议与权限负例、旧代次输入、双设备争控、撤权、热插拔、后台和锁屏、强制 relay 回落、媒体崩溃、真实 NAT 以及可重复成本对照。浏览器夹具覆盖 390×844 触控、820 宽及 1024×768 触控、1440×900 鼠标键盘，并检查窄窗鼠标和横屏触控；真机、真实网络与实际安装服务分别记录。首次跨模块交付按仓库规则在最终候选上执行完整 verify；硬件延迟、TCC 和公网直连另附实测记录。

@@ -1,4 +1,5 @@
 import type { DesktopEvent } from "../../lib/protocol/remote-desktop";
+import type { DirectZoomCallbacks } from "./desktop-zoom-gestures";
 import { pictureBox, type ScreenPoint } from "./trackpad-aim";
 
 function eventModifiers(e: KeyboardEvent): number {
@@ -36,14 +37,25 @@ export function screenPoint(rect: DOMRect, width: number, height: number, x: num
   return { x: Math.max(0, Math.min(1, nx)), y: Math.max(0, Math.min(1, ny)) };
 }
 
-export function attachScreenInput(video: HTMLVideoElement, send: (event: DesktopEvent) => boolean, trackpad: boolean,
-  aim?: { show(point: ScreenPoint): void; hide(): void }, initial: ScreenPoint = { x: 0.5, y: 0.5 }) {
+export function attachScreenInput(
+  video: HTMLVideoElement,
+  send: (event: DesktopEvent) => boolean,
+  trackpad: boolean,
+  aim?: { show(point: ScreenPoint): void; hide(): void },
+  initial: ScreenPoint = { x: 0.5, y: 0.5 },
+  zoomGestures?: DirectZoomCallbacks,
+) {
   const controller = new AbortController();
   const options = { signal: controller.signal };
   let cursor = initial;
   let button: Button | null = null;
   let dragTimer: ReturnType<typeof setTimeout> | undefined;
   let moved = false, multi = false;
+  let twoFingerMode: "undecided" | "pinch" | "pan" | "scroll" = "undecided";
+  let pinchStartDist = 0;
+  let pinchStartMid = { x: 0, y: 0 };
+  let lastTwoFingerMid = { x: 0, y: 0 };
+  const twoFingerMoved = new Set<number>();
   const touches = new Map<number, { x: number; y: number }>();
   const heldCodes = new Set<string>();
   let origin = { x: 0, y: 0 };
@@ -53,6 +65,12 @@ export function attachScreenInput(video: HTMLVideoElement, send: (event: Desktop
     clearTimeout(dragTimer);
     if (button) send({ kind: "up", ...cursor, button });
     button = null;
+  };
+  const endTwoFinger = () => {
+    if (twoFingerMode === "pinch") zoomGestures?.onPinchEnd();
+    else if (twoFingerMode === "pan") zoomGestures?.onPanEnd();
+    twoFingerMode = "undecided";
+    twoFingerMoved.clear();
   };
   const down = (b: Button, predict = false) => {
     if (!send({ kind: "down", ...cursor, button: b })) return;
@@ -64,7 +82,7 @@ export function attachScreenInput(video: HTMLVideoElement, send: (event: Desktop
   video.addEventListener("pointerdown", e => {
     if (e.pointerType !== "touch") aim?.hide();
     const pt = point(e);
-    if (!pt && !(trackpad && e.pointerType === "touch")) return;
+    if (!pt && !(e.pointerType === "touch" && (trackpad || (touches.size >= 1 && zoomGestures)))) return;
     video.setPointerCapture(e.pointerId);
     if (e.pointerType !== "touch") {
       if (!pt) return;
@@ -72,7 +90,20 @@ export function attachScreenInput(video: HTMLVideoElement, send: (event: Desktop
       release(); cursor = pt; down(e.button === 2 ? "right" : e.button === 1 ? "middle" : "left"); return;
     }
     touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    if (touches.size > 1) { multi = true; release(); aim?.hide(); return; }
+    if (touches.size > 1) {
+      multi = true;
+      release();
+      aim?.hide();
+      if (!trackpad && zoomGestures && touches.size === 2) {
+        const [a, b] = [...touches.values()];
+        pinchStartDist = Math.max(1, Math.hypot(b.x - a.x, b.y - a.y));
+        pinchStartMid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+        lastTwoFingerMid = { ...pinchStartMid };
+        twoFingerMode = "undecided";
+        twoFingerMoved.clear();
+      }
+      return;
+    }
     origin = { x: e.clientX, y: e.clientY }; moved = false; multi = false;
     if (!trackpad && pt) cursor = pt;
     dragTimer = setTimeout(() => down("left", trackpad), 420);
@@ -87,7 +118,49 @@ export function attachScreenInput(video: HTMLVideoElement, send: (event: Desktop
     touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
     const dx = e.clientX - last.x, dy = e.clientY - last.y;
     if (multi) {
-      if (touches.size >= 2) send({ kind: "scroll", ...cursor, dx: scroll(-dx / touches.size), dy: scroll(-dy / touches.size) });
+      if (touches.size >= 2) {
+        if (!trackpad && zoomGestures) {
+          twoFingerMoved.add(e.pointerId);
+          const [a, b] = [...touches.values()];
+          const dist = Math.max(1, Math.hypot(b.x - a.x, b.y - a.y));
+          const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+          const pinchThreshold = twoFingerMoved.size >= 2 ? 12 : 24;
+          if (twoFingerMode === "undecided") {
+            const distDelta = Math.abs(dist - pinchStartDist);
+            const midShift = Math.hypot(mid.x - pinchStartMid.x, mid.y - pinchStartMid.y);
+            if (distDelta > pinchThreshold) {
+              twoFingerMode = "pinch";
+              zoomGestures.onPinchStart();
+            } else if (zoomGestures.getZoom() > 1.05) {
+              if (midShift > 4) {
+                twoFingerMode = "pan";
+                zoomGestures.onPanStart();
+              }
+            } else if (midShift > 4) {
+              twoFingerMode = "scroll";
+            }
+          } else if (twoFingerMode === "pan" && Math.abs(dist - pinchStartDist) > (twoFingerMoved.size >= 2 ? 18 : 28)) {
+            zoomGestures.onPanEnd();
+            pinchStartDist = dist;
+            pinchStartMid = { ...mid };
+            twoFingerMode = "pinch";
+            zoomGestures.onPinchStart();
+          }
+
+          if (twoFingerMode === "pinch") {
+            zoomGestures.onPinchMove(dist / pinchStartDist, mid.x - pinchStartMid.x, mid.y - pinchStartMid.y);
+            lastTwoFingerMid = mid;
+          } else if (twoFingerMode === "pan") {
+            zoomGestures.onPanMove(mid.x - lastTwoFingerMid.x, mid.y - lastTwoFingerMid.y);
+            lastTwoFingerMid = mid;
+          } else if (twoFingerMode === "scroll") {
+            send({ kind: "scroll", ...cursor, dx: scroll(-dx / touches.size), dy: scroll(-dy / touches.size) });
+            lastTwoFingerMid = mid;
+          }
+          return;
+        }
+        send({ kind: "scroll", ...cursor, dx: scroll(-dx / touches.size), dy: scroll(-dy / touches.size) });
+      }
       return;
     }
     if (Math.hypot(e.clientX-origin.x, e.clientY-origin.y) > 4) { moved = true; clearTimeout(dragTimer); }
@@ -107,12 +180,15 @@ export function attachScreenInput(video: HTMLVideoElement, send: (event: Desktop
     send({ kind: "move", ...cursor });
   }, options);
   video.addEventListener("pointerup", e => {
-    if (e.pointerType === "touch" && !touches.delete(e.pointerId)) return;
+    if (e.pointerType === "touch") {
+      if (!touches.delete(e.pointerId)) return;
+      if (touches.size < 2) endTwoFinger();
+    }
     if (e.pointerType === "touch" && !multi && !moved && !button) down("left", trackpad);
     if (e.pointerType !== "touch" || !trackpad) cursor = point(e, true) ?? cursor;
     release();
   }, options);
-  const cancel = () => { touches.clear(); multi = true; release(); aim?.hide(); };
+  const cancel = () => { touches.clear(); multi = true; endTwoFinger(); release(); aim?.hide(); };
   const releaseKeys = () => {
     if (!heldCodes.size) return;
     heldCodes.clear();
@@ -137,10 +213,13 @@ export function attachScreenInput(video: HTMLVideoElement, send: (event: Desktop
     // Keep a keyboard-only route out of the captured screen.
     if (e.key === "Tab" && e.shiftKey) return;
     e.preventDefault();
-    if (e.repeat) return;
     const modifiers = eventModifiers(e);
     if (e.code && HARDWARE_KEY_CODES.has(e.code)) {
-      if (heldCodes.has(e.code)) return;
+      if (MODIFIER_KEY_CODES.has(e.code)) {
+        if (e.repeat || heldCodes.has(e.code)) return;
+      } else if (!e.repeat && heldCodes.has(e.code)) {
+        return;
+      }
       const printable = e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey ? e.key : undefined;
       const event: DesktopEvent = printable
         ? { kind: "keydown", code: e.code, modifiers, text: printable }
@@ -148,6 +227,7 @@ export function attachScreenInput(video: HTMLVideoElement, send: (event: Desktop
       if (send(event)) heldCodes.add(e.code);
       return;
     }
+    if (e.repeat) return;
     if (e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey) send({ kind: "text", text: e.key });
     else if (e.code && e.code.length <= 32) send({ kind: "key", code: e.code, modifiers });
   }, options);

@@ -357,7 +357,13 @@
   background: var(--veil-chrome);
   border: 1px solid var(--line-strong);
   overflow: hidden;
-  pointer-events: none;
+  pointer-events: auto;
+  touch-action: none;
+  cursor: grab;
+
+  &:active {
+    cursor: grabbing;
+  }
 }
 
 .rd-zoom-minimap-box {
@@ -367,6 +373,7 @@
   border: 1.5px solid var(--accent);
   background: var(--accent-16);
   border-radius: 2px;
+  pointer-events: none;
 }
 
 .rd-kb-hint {
@@ -493,25 +500,6 @@
   margin-block: 12px;
 }
 
-@media (max-width: 480px) {
-  .rd-topbar {
-    padding-inline: 6px;
-    gap: 2px;
-  }
-
-  .rd-host-chip-name {
-    display: none;
-  }
-
-  .rd-attn-pill {
-    padding: 0 8px;
-  }
-
-  .rd-mode-pill {
-    padding: 0 8px;
-  }
-}
-
 @media (any-pointer: coarse) {
   .rd-topbar {
     min-height: calc(48px + var(--safe-top));
@@ -528,10 +516,66 @@
   .rd-sc-key,
   .rd-pop-close,
   .rd-pop-option,
+  .rd-pop-display-opt,
   .rd-pop-chip,
   .rd-copy-btn,
   .rd-setup-prompt-actions button {
     min-width: 44px;
     min-height: 44px;
+  }
+}
+
+@media (max-width: 480px) {
+  .rd-topbar {
+    padding-inline: 4px;
+    gap: 0;
+  }
+
+  .rd-topbar.is-compact {
+    padding-inline: 4px;
+    gap: 0;
+  }
+
+  .rd-topbar.is-compact .rd-tb-spacer {
+    min-width: 0;
+  }
+
+  .rd-topbar.is-compact .rd-tb-btn.is-icon {
+    width: 36px;
+    min-width: 36px;
+  }
+
+  .rd-topbar.is-compact .rd-tb-hit {
+    padding: 0 1px;
+    min-width: 0;
+  }
+
+  .rd-topbar.is-compact .rd-host-chip.is-compact {
+    padding: 0 1px;
+    min-width: 0;
+  }
+
+  .rd-topbar.is-compact .rd-metric-pill {
+    height: 26px;
+    padding: 0 7px;
+    gap: 4px;
+    font-size: 0.68rem;
+  }
+
+  .rd-host-chip-name {
+    display: none;
+  }
+
+  .rd-attn-pill {
+    height: 26px;
+    padding: 0 7px;
+    font-size: 0.68rem;
+  }
+
+  .rd-mode-pill {
+    height: 26px;
+    padding: 0 7px;
+    gap: 3px;
+    font-size: 0.68rem;
   }
 }

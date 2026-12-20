@@ -418,6 +418,12 @@ func (e *Engine) dispatch(s *sess, id, op string, params json.RawMessage) {
 		e.rpcDesktopClipboardRead(s, id, params)
 	case "DesktopClipboardWrite":
 		e.rpcDesktopClipboardWrite(s, id, params)
+	case "DesktopSources":
+		go e.rpcDesktopSources(s, id, params)
+	case "DesktopSelectSource":
+		go e.rpcDesktopSelectSource(s, id, params)
+	case "DesktopSetQuality":
+		go e.rpcDesktopSetQuality(s, id, params)
 	case "TransportOffer":
 		go e.rpcTransportOffer(s, id, params)
 	case "TransportCommit":

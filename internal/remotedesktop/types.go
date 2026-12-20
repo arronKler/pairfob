@@ -16,18 +16,67 @@ type Policy struct {
 	Display, GrantID         string
 }
 
+// AllowsDisplay reports whether the granted display policy permits targeting sourceID.
+// Empty sourceID means the policy default. Fail-closed on unknown/unauthorized IDs.
+func (p Policy) AllowsDisplay(sourceID string) bool {
+	if !p.View || p.Display == "" {
+		return false
+	}
+	if sourceID == "" {
+		return true
+	}
+	if p.Display == "all" {
+		return true
+	}
+	return p.Display == sourceID
+}
+
 type Request struct {
 	OperationID string `json:"operation_id"`
 	SDP         string `json:"sdp"`
 	Control     bool   `json:"control"`
 	Audio       bool   `json:"audio"`
 	Quality     string `json:"quality"`
+	Display     string `json:"display,omitempty"`
 }
 
 type Result struct {
-	SDP     string `json:"sdp"`
-	Display string `json:"display"`
-	Control bool   `json:"control"`
+	SDP      string `json:"sdp"`
+	Display  string `json:"display"`
+	SourceID string `json:"source_id,omitempty"`
+	Control  bool   `json:"control"`
+	Audio    bool   `json:"audio"`
+	Quality  string `json:"quality,omitempty"`
+}
+
+type DisplaySource struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Width   int    `json:"width"`
+	Height  int    `json:"height"`
+	Primary bool   `json:"primary"`
+	Active  bool   `json:"active"`
+}
+
+type SourcesResult struct {
+	Sources    []DisplaySource `json:"sources"`
+	Switchable bool            `json:"switchable"`
+}
+
+type SelectSourceResult struct {
+	SourceID string `json:"source_id"`
+	Display  string `json:"display"`
+	Width    int    `json:"width"`
+	Height   int    `json:"height"`
+}
+
+type QualityRequest struct {
+	Quality string
+	Audio   *bool
+}
+
+type QualityResult struct {
+	Quality string `json:"quality"`
 	Audio   bool   `json:"audio"`
 }
 
@@ -75,8 +124,10 @@ func (p Event) Valid() bool {
 const MaxClipboardBytes = 256 * 1024
 
 var (
-	ErrUnavailable       = errors.New("remote desktop is disabled or unavailable")
-	ErrClipboardTooLarge = errors.New("clipboard text exceeds 256 KiB")
+	ErrUnavailable        = errors.New("remote desktop is disabled or unavailable")
+	ErrClipboardTooLarge  = errors.New("clipboard text exceeds 256 KiB")
+	ErrAudioNotNegotiated = errors.New("audio track not negotiated; reopen desktop with audio")
+	ErrDisplayForbidden   = errors.New("requested display is not authorized")
 )
 
 // IsKnownReason reports whether code is a recognized structured desktop stop/failure reason.

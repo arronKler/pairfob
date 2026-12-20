@@ -7,16 +7,22 @@ static CGPoint lastClick;
 static int lastButton = -1, clickCount;
 static NSTimeInterval lastClickTime;
 
+static BOOL isKeyHeld(CGKeyCode kc) {
+    if (kc >= 256) return NO;
+    return (heldKeys[kc >> 6] & (1ULL << (kc & 63))) != 0;
+}
+
 static void setKeyHeld(CGKeyCode kc, BOOL down) {
     if (kc >= 256) return;
     if (down) heldKeys[kc >> 6] |= (1ULL << (kc & 63));
     else heldKeys[kc >> 6] &= ~(1ULL << (kc & 63));
 }
 
-static void postKeyboardEvent(CGKeyCode kc, BOOL keyDown, CGEventFlags flags, NSUInteger len, const UniChar *chars) {
+static void postKeyboardEvent(CGKeyCode kc, BOOL keyDown, BOOL isRepeat, CGEventFlags flags, NSUInteger len, const UniChar *chars) {
     CGEventRef e = CGEventCreateKeyboardEvent(NULL, kc, keyDown);
     if (!e) return;
     CGEventSetFlags(e, flags);
+    if (isRepeat) CGEventSetIntegerValueField(e, kCGKeyboardEventAutorepeat, 1);
     if (len) CGEventKeyboardSetUnicodeString(e, len, chars);
     CGEventPost(kCGHIDEventTap, e);
     CFRelease(e);
@@ -35,7 +41,7 @@ void PFReleaseButtons(void) {
         if (!mask) continue;
         for (int bit = 0; bit < 64; bit++) {
             if (!(mask & (1ULL << bit))) continue;
-            postKeyboardEvent((CGKeyCode)(word * 64 + bit), false, 0, 0, NULL);
+            postKeyboardEvent((CGKeyCode)(word * 64 + bit), false, NO, 0, 0, NULL);
         }
         heldKeys[word] = 0;
     }
@@ -85,13 +91,14 @@ void PFInput(NSDictionary *p, CGRect bounds) {
             | ((mods & 4) ? kCGEventFlagMaskAlternate : 0) | ((mods & 8) ? kCGEventFlagMaskCommand : 0);
         CGKeyCode kc = code ? code.unsignedShortValue : 0;
         if (isKeyDown || isKeyUp) {
+            BOOL repeat = isKeyDown && isKeyHeld(kc);
             setKeyHeld(kc, isKeyDown);
-            postKeyboardEvent(kc, isKeyDown, flags, len, chars);
+            postKeyboardEvent(kc, isKeyDown, repeat, flags, len, chars);
             return;
         }
         if (code) setKeyHeld(kc, NO);
-        postKeyboardEvent(kc, true, flags, len, chars);
-        postKeyboardEvent(kc, false, flags, len, chars);
+        postKeyboardEvent(kc, true, NO, flags, len, chars);
+        postKeyboardEvent(kc, false, NO, flags, len, chars);
         return;
     }
     lastPoint = CGPointMake(bounds.origin.x + [p[@"x"] doubleValue] * (bounds.size.width - 1),

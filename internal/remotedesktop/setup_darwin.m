@@ -11,7 +11,7 @@ NSString *PFDisplayUUID(NSScreen *screen) {
 
 static int answer(NSDictionary *result) {
     NSData *json = [NSJSONSerialization dataWithJSONObject:result options:0 error:NULL];
-    return fwrite(json.bytes,1,json.length,stdout) == json.length ? 0 : 1;
+    return json && fwrite(json.bytes,1,json.length,stdout) == json.length && fflush(stdout) == 0 ? 0 : 1;
 }
 
 // Only the local operator socket starts this child. The streaming helper uses
@@ -34,6 +34,8 @@ int pfDesktopSetup(const char *action,const char *selection) {
             if (offer || control) [alert addButtonWithTitle:(zh ? @"允许查看和控制" : @"Allow View & Control")];
             if (offer || !control) [alert addButtonWithTitle:(zh ? @"仅允许查看" : @"Allow View Only")];
             NSPopUpButton *picker = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(0,0,300,30)];
+            [picker addItemWithTitle:(zh ? @"所有显示器（允许远程切换）" : @"All displays (allow switching)")];
+            picker.lastItem.representedObject = @"all";
             [picker addItemWithTitle:(zh ? @"跟随主显示器" : @"Follow main display")];
             picker.lastItem.representedObject = @"primary";
             for (NSScreen *screen in NSScreen.screens) {
@@ -56,11 +58,55 @@ int pfDesktopSetup(const char *action,const char *selection) {
         BOOL screen = CGPreflightScreenCaptureAccess();
         if (!inspect && !screen) screen = CGRequestScreenCaptureAccess();
         BOOL displayAwake = NO, displayPresent = NO;
-        for (NSScreen *candidate in NSScreen.screens) {
-            CGDirectDisplayID ident = [candidate.deviceDescription[@"NSScreenNumber"] unsignedIntValue];
-            BOOL selected = [display isEqual:@"primary"] ? ident == CGMainDisplayID() : [display isEqual:PFDisplayUUID(candidate)];
-            if (selected) { displayPresent = YES; displayAwake = !CGDisplayIsAsleep(ident); break; }
+        if ([display isEqual:@"all"]) {
+            displayPresent = NSScreen.screens.count > 0;
+            for (NSScreen *candidate in NSScreen.screens) {
+                CGDirectDisplayID ident = [candidate.deviceDescription[@"NSScreenNumber"] unsignedIntValue];
+                if (!CGDisplayIsAsleep(ident)) { displayAwake = YES; break; }
+            }
+        } else {
+            for (NSScreen *candidate in NSScreen.screens) {
+                CGDirectDisplayID ident = [candidate.deviceDescription[@"NSScreenNumber"] unsignedIntValue];
+                BOOL selected = [display isEqual:@"primary"] ? ident == CGMainDisplayID() : [display isEqual:PFDisplayUUID(candidate)];
+                if (selected) { displayPresent = YES; displayAwake = !CGDisplayIsAsleep(ident); break; }
+            }
         }
         return answer(@{@"Unlocked":@(PFUnlocked()),@"DisplayAwake":@(displayAwake),@"DisplayPresent":@(displayPresent),@"Mode":mode,@"Display":display,@"Screen":@(screen),@"Accessibility":@(accessibility)});
+    }
+}
+
+int pfListDesktopSources(const char *selection) {
+    @autoreleasepool {
+        if (![NSThread isMainThread]) return 1;
+        NSString *sel = selection ? [NSString stringWithUTF8String:selection] : @"";
+        if (!sel.length) return answer(@{@"sources":@[]});
+        CGDirectDisplayID mainID = CGMainDisplayID();
+        NSMutableArray *sources = [NSMutableArray array];
+        for (NSScreen *screen in NSScreen.screens) {
+            CGDirectDisplayID ident = [screen.deviceDescription[@"NSScreenNumber"] unsignedIntValue];
+            BOOL isPrimary = (ident == mainID);
+            NSString *uuid = PFDisplayUUID(screen);
+            BOOL allowed = NO;
+            if ([sel isEqual:@"all"]) {
+                allowed = YES;
+            } else if ([sel isEqual:@"primary"]) {
+                allowed = isPrimary;
+            } else if (uuid.length) {
+                allowed = [sel isEqual:uuid];
+            }
+            if (!allowed) continue;
+            NSString *sourceID = uuid.length ? uuid : (isPrimary ? @"primary" : [NSString stringWithFormat:@"display-%u", ident]);
+            NSString *name = screen.localizedName.length ? screen.localizedName : @"Display";
+            size_t w = CGDisplayPixelsWide(ident);
+            size_t h = CGDisplayPixelsHigh(ident);
+            [sources addObject:@{
+                @"id": sourceID,
+                @"name": name,
+                @"width": @(w),
+                @"height": @(h),
+                @"primary": @(isPrimary),
+            }];
+        }
+        return answer(@{@"sources": sources});
     }
 }

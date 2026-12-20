@@ -9,7 +9,10 @@ import type { DesktopMetricSample } from "./desktop-metrics";
 import type { DesktopPopoverKind } from "./desktop-popovers";
 import { useDesktopPrefs, type DesktopMode } from "./desktop-prefs";
 import { isAutoRetryableDesktopError, parseDesktopReason, type DesktopReasonKind } from "./desktop-reason";
+import { useDesktopReconfigure } from "./desktop-reconfigure";
 import { setDesktopLive } from "./desktop-status";
+import { useDesktopWakeLock } from "./desktop-wake-lock";
+import type { DirectZoomCallbacks } from "./desktop-zoom-gestures";
 import { attachScreenInput } from "./screen-input";
 import { trackpadAim, type ScreenPoint } from "./trackpad-aim";
 
@@ -21,17 +24,6 @@ const AUTO_RECONNECT_DELAYS_MS = [800, 1500, 2500, 4000] as const;
 const STABLE_PLAYBACK_MS = 10_000;
 export const MAX_AUTO_RECONNECT_ATTEMPTS = AUTO_RECONNECT_DELAYS_MS.length;
 
-type WakeLockSentinelLike = {
-  released?: boolean;
-  release(): Promise<void>;
-};
-
-type NavigatorWithWakeLock = Navigator & {
-  wakeLock?: {
-    request(type: "screen"): Promise<WakeLockSentinelLike>;
-  };
-};
-
 type UseDesktopSessionArgs = {
   hostId?: string;
   session: LiveSession | null;
@@ -40,6 +32,7 @@ type UseDesktopSessionArgs = {
   canControl: boolean;
   canAudio: boolean;
   surface: DesktopSurfaceMode;
+  directZoomRef?: React.RefObject<DirectZoomCallbacks | undefined>;
 };
 
 export function useDesktopSession({
@@ -50,6 +43,7 @@ export function useDesktopSession({
   canControl,
   canAudio,
   surface,
+  directZoomRef,
 }: UseDesktopSessionArgs) {
   const prefs = useDesktopPrefs();
   const canStart = Boolean(direct && canView && session?.desktop);
@@ -68,6 +62,9 @@ export function useDesktopSession({
   const reconnectTimerRef = useRef(0);
   const streamGrantedControlRef = useRef(false);
   const cursorRef = useRef<ScreenPoint>({ x: 0.5, y: 0.5 });
+  const failActiveRef = useRef<(message: string, code?: string) => void>(() => {});
+  const resetReconfigureRef = useRef<(clearPreferred?: boolean) => void>(() => {});
+  const seedActiveSourceRef = useRef<(sourceId?: string) => void>(() => {});
 
   const [phase, setPhase] = useState<StreamPhase>("preflight");
   const [connectingStep, setConnectingStep] = useState<"p2p" | "media">("p2p");
@@ -115,6 +112,7 @@ export function useDesktopSession({
     attemptRef.current += 1;
     clearReconnectTimer();
     streamGrantedControlRef.current = false;
+    failActiveRef.current = () => {};
     if (manual) {
       waitingForUserRef.current = true;
       resumeOnVisibleRef.current = false;
@@ -125,6 +123,7 @@ export function useDesktopSession({
     const active = connRef.current;
     connRef.current = null;
     active?.close();
+    resetReconfigureRef.current(manual);
     setPhase(nextPhase);
     setError(nextError);
     setReasonKind(null);
@@ -141,6 +140,7 @@ export function useDesktopSession({
     nextQuality: DesktopQuality,
     nextAudio: boolean,
     automatic?: boolean,
+    display?: string,
   ) => Promise<void>>(async () => {});
 
   const startStream = useCallback(async (
@@ -148,6 +148,7 @@ export function useDesktopSession({
     nextQuality: DesktopQuality,
     nextAudio: boolean,
     automatic = false,
+    display?: string,
   ) => {
     if (automatic && waitingForUserRef.current) return;
     clearReconnectTimer();
@@ -163,6 +164,7 @@ export function useDesktopSession({
     waitingForUserRef.current = false;
     resumeOnVisibleRef.current = false;
     streamGrantedControlRef.current = false;
+    resetReconfigureRef.current(false);
     if (!automatic) {
       autoRetryCountRef.current = 0;
       setReconnectAttempt(0);
@@ -183,6 +185,7 @@ export function useDesktopSession({
       const failedAttempt = ++attemptRef.current;
       connRef.current = null;
       streamGrantedControlRef.current = false;
+      failActiveRef.current = () => {};
       releaseDragLock();
       setStalled(false);
       setZoom(1);
@@ -191,6 +194,7 @@ export function useDesktopSession({
 
       const parsed = parseDesktopReason(message, code);
       const cleanMessage = parsed.cleanMessage || message;
+      if (parsed.kind === "display_unavailable") resetReconfigureRef.current(true);
 
       const retryable = isAutoRetryableDesktopError(message, code);
       if (retryable && autoRetryCountRef.current < MAX_AUTO_RECONNECT_ATTEMPTS) {
@@ -225,6 +229,7 @@ export function useDesktopSession({
       setPhase("disconnected");
       setError(cleanMessage);
     };
+    failActiveRef.current = fail;
 
     try {
       live = new DesktopConnection(session.desktop(), videoRef.current, fail, nextStalled => {
@@ -236,11 +241,13 @@ export function useDesktopSession({
       const allowControl = nextMode === "control" && canControl;
       const allowAudio = nextAudio && canAudio;
       streamGrantedControlRef.current = allowControl;
-      await live.start(allowControl, allowAudio, nextQuality, name => {
+      await live.start(allowControl, allowAudio, nextQuality, (name, meta) => {
         if (attemptRef.current !== token) return;
         setDisplayName(name);
+        if (meta?.sourceId) seedActiveSourceRef.current(meta.sourceId);
+        if (meta?.quality) setQuality(meta.quality);
         setConnectingStep("media");
-      });
+      }, display);
     } catch (err) {
       if (attemptRef.current !== token) return;
       live?.close();
@@ -250,6 +257,40 @@ export function useDesktopSession({
   }, [clearReconnectTimer, direct, canView, canControl, canAudio, session, releaseDragLock]);
 
   startStreamRef.current = startStream;
+
+  const onFatalReconfigureError = useCallback((message: string, code?: string) => {
+    const active = connRef.current;
+    connRef.current = null;
+    active?.close();
+    failActiveRef.current(message, code);
+  }, []);
+
+  const reopenForReconfigure = useCallback((
+    nextMode: DesktopMode,
+    nextQuality: DesktopQuality,
+    nextAudio: boolean,
+    display?: string,
+  ) => startStreamRef.current(nextMode, nextQuality, nextAudio, false, display), []);
+
+  const reconfigure = useDesktopReconfigure({
+    connRef,
+    attemptRef,
+    videoRef,
+    phase,
+    activePopover,
+    effectiveMode,
+    quality,
+    effectiveAudio,
+    canAudio,
+    setDisplayName,
+    setQuality,
+    setAudioEnabled,
+    setMuted,
+    reopenStream: reopenForReconfigure,
+    onFatalError: onFatalReconfigureError,
+  });
+  resetReconfigureRef.current = reconfigure.resetReconfigure;
+  seedActiveSourceRef.current = reconfigure.seedActiveSource;
 
   useEffect(() => {
     setDesktopLive(phase === "live");
@@ -270,6 +311,7 @@ export function useDesktopSession({
       waitingForUserRef.current = false;
       autoRetryCountRef.current = 0;
       setReconnectAttempt(0);
+      resetReconfigureRef.current(true);
     }
     if (!waitingForUserRef.current) {
       setPhase("preflight");
@@ -395,48 +437,7 @@ export function useDesktopSession({
     };
   }, [releaseDragLock, stopStream]);
 
-  useEffect(() => {
-    if (phase !== "live") return;
-    let active = true;
-    let sentinel: WakeLockSentinelLike | null = null;
-
-    async function acquireWakeLock() {
-      if (!active || document.hidden || (sentinel && !sentinel.released)) return;
-      const wakeLock = (navigator as NavigatorWithWakeLock).wakeLock;
-      if (!wakeLock?.request) return;
-      try {
-        const next = await wakeLock.request("screen");
-        if (!active || document.hidden) {
-          void next.release().catch(() => {});
-          return;
-        }
-        sentinel = next;
-      } catch {
-        /* Wake Lock unsupported or denied */
-      }
-    }
-
-    function releaseWakeLock() {
-      const cur = sentinel;
-      sentinel = null;
-      if (cur && !cur.released) {
-        void cur.release().catch(() => {});
-      }
-    }
-
-    function onVisibility() {
-      if (document.hidden) releaseWakeLock();
-      else void acquireWakeLock();
-    }
-
-    void acquireWakeLock();
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => {
-      active = false;
-      document.removeEventListener("visibilitychange", onVisibility);
-      releaseWakeLock();
-    };
-  }, [phase]);
+  useDesktopWakeLock(phase === "live");
 
   useEffect(() => {
     const onFullscreen = () => {
@@ -454,7 +455,8 @@ export function useDesktopSession({
 
     const useTrackpad = surface.touchUi && prefs.touchMode === "trackpad";
     const aim = useTrackpad && ringRef.current ? trackpadAim(video, ringRef.current) : undefined;
-    const handler = attachScreenInput(video, sendEvent, useTrackpad, aim, cursorRef.current);
+    const zoomHooks = !useTrackpad ? directZoomRef?.current : undefined;
+    const handler = attachScreenInput(video, sendEvent, useTrackpad, aim, cursorRef.current, zoomHooks);
     inputRef.current = handler;
     return () => {
       const pos = handler.position();
@@ -464,7 +466,7 @@ export function useDesktopSession({
       aim?.dispose();
       inputRef.current = null;
     };
-  }, [phase, effectiveMode, stalled, surface.phonePortrait, surface.touchUi, prefs.touchMode, sendEvent]);
+  }, [phase, effectiveMode, stalled, surface.phonePortrait, surface.touchUi, prefs.touchMode, sendEvent, directZoomRef]);
 
   useEffect(() => {
     if (phase !== "live" || !connRef.current) return;
@@ -501,25 +503,7 @@ export function useDesktopSession({
     }
     setMode(nextMode);
     if (phase === "live" || phase === "connecting") {
-      void startStream(nextMode, quality, effectiveAudio);
-    }
-  }
-
-  function handleSwitchQuality(nextQuality: DesktopQuality) {
-    if (nextQuality === quality) return;
-    setQuality(nextQuality);
-    if (phase === "live" || phase === "connecting") {
-      void startStream(effectiveMode, nextQuality, effectiveAudio);
-    }
-  }
-
-  function handleToggleAudio() {
-    if (!canAudio) return;
-    const nextAudio = !effectiveAudio;
-    setAudioEnabled(nextAudio);
-    setMuted(false);
-    if (phase === "live" || phase === "connecting") {
-      void startStream(effectiveMode, quality, nextAudio);
+      void startStream(nextMode, quality, effectiveAudio, false, reconfigure.preferredDisplayRef.current || undefined);
     }
   }
 
@@ -587,6 +571,12 @@ export function useDesktopSession({
     error,
     reasonKind,
     displayName,
+    sources: reconfigure.sources,
+    sourcesSwitchable: reconfigure.sourcesSwitchable,
+    activeSourceId: reconfigure.activeSourceId,
+    switchingDisplay: reconfigure.switchingDisplay,
+    switchingQuality: reconfigure.switchingQuality,
+    reconfigureError: reconfigure.reconfigureError,
     effectiveMode,
     quality,
     effectiveAudio,
@@ -607,8 +597,9 @@ export function useDesktopSession({
     stopStream,
     startStream,
     handleSwitchMode,
-    handleSwitchQuality,
-    handleToggleAudio,
+    handleSelectSource: reconfigure.handleSelectSource,
+    handleSwitchQuality: reconfigure.handleSwitchQuality,
+    handleToggleAudio: reconfigure.handleToggleAudio,
     handleToggleDragLock,
     handleToggleFullscreen,
     handleRightClick,

@@ -64,12 +64,13 @@ function notify(): void {
 }
 
 function updatePrefs(patch: Partial<DesktopPrefs>): void {
-  const next: DesktopPrefs = Object.freeze({ ...cachedPrefs, ...patch });
+  const current = getDesktopPrefs();
+  const next: DesktopPrefs = Object.freeze({ ...current, ...patch });
   if (
-    next.defaultMode === cachedPrefs.defaultMode
-    && next.defaultQuality === cachedPrefs.defaultQuality
-    && next.defaultAudio === cachedPrefs.defaultAudio
-    && next.touchMode === cachedPrefs.touchMode
+    next.defaultMode === current.defaultMode
+    && next.defaultQuality === current.defaultQuality
+    && next.defaultAudio === current.defaultAudio
+    && next.touchMode === current.touchMode
   ) return;
   cachedPrefs = next;
   writeStoredPrefs(next);

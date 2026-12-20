@@ -13,6 +13,8 @@ static void testProbe(SCContentFilter *filter, SCStreamConfiguration *cfg, dispa
 BOOL PFUnlocked(void) { return YES; }
 void PFStop(NSString *reason) { abort(); }
 BOOL PFPrepareAudio(void) { return YES; }
+void PFSetAudioEnabled(BOOL enabled) { (void)enabled; }
+void PFResetAudio(void) {}
 void PFAudioFrame(CMSampleBufferRef sample) {}
 void PFWrite(uint8_t kind, uint64_t pts, NSData *data) {
     if (kind == 3) {

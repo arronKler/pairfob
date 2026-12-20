@@ -21,7 +21,9 @@ Install and sign in to AI agents separately on the computer; Pairfob does not in
 
 ## Is this remote desktop?
 
-No. It does not stream pixels, move the mouse, or open your IDE window. It attaches to a session already open on the computer. See [The same screen](/model).
+Not primarily. Pairfob's core workflow is not a screen-sharing wrapper — coding agent and terminal sessions run natively in Herdr on the computer, keeping daily work lightweight and usable even behind a locked screen or over the relay. See [The same screen](/model).
+
+On macOS 13 and later, Pairfob also provides an optional direct P2P **Remote desktop** view for moments when you need to click GUI apps on that same Mac. It stays disabled by default until you authorize it locally on the Mac with `pairfob desktop setup`, requires an unlocked desktop and a direct P2P link, and sends zero media traffic through the relay. See [Access your Mac desktop while away](/install#access-your-mac-desktop-while-away) and [Remote desktop (macOS)](/app#remote-desktop-macos).
 
 ## Are phone capabilities the same as the computer?
 

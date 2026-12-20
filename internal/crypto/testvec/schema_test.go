@@ -91,6 +91,8 @@ func TestRPCSchemaListsExactSurface(t *testing.T) {
 		"TerminalOpen", "TerminalInput", "TerminalResize", "TerminalScroll", "TerminalClose",
 		"TransportOffer", "TransportCommit", "TransportRestart",
 		"ListMachines", "DesktopOpen", "DesktopInput", "DesktopPing", "DesktopClose",
+		"DesktopRestart", "DesktopClipboardRead", "DesktopClipboardWrite",
+		"DesktopSources", "DesktopSelectSource", "DesktopSetQuality",
 		"LinkMachine", "LinkMachineStatus", "LinkMachineCancel",
 	}
 	if got := schema.Defs["request"].Properties["op"].Enum; !slices.Equal(got, wantOps) {
@@ -126,6 +128,7 @@ func TestRPCSchemaListsExactSurface(t *testing.T) {
 		"PromptAgent", "CreateWorktree", "OpenWorktree", "ResizePane", "SwapPane", "ZoomPane", "WorkspaceRename", "WorkspaceDelete",
 		"TerminalOpen", "TerminalInput", "TerminalResize", "TerminalScroll", "TerminalClose",
 		"LinkMachine", "LinkMachineCancel", "DesktopOpen", "DesktopClose", "DesktopInput",
+		"DesktopClipboardWrite", "DesktopSelectSource", "DesktopSetQuality",
 	} {
 		if !slices.Contains(paramsByOp[op].Required, "operation_id") {
 			t.Errorf("mutation %s does not require operation_id", op)
@@ -329,11 +332,16 @@ func TestRPCSchemaListsExactSurface(t *testing.T) {
 	requireExactObjectFields(t, schema.Defs, "machineLinkResult", []string{"operation_id", "machine_id", "phase", "pair_url", "error"}, []string{"operation_id", "machine_id", "phase"})
 	requireExactObjectFields(t, paramsByOp, "LinkMachine", []string{"operation_id", "machine_id", "install"}, []string{"operation_id", "machine_id"})
 	requireExactObject(t, paramsByOp, "LinkMachineCancel", []string{"operation_id"})
-	for _, op := range []string{"ListMachines", "LinkMachineStatus"} {
+	for _, op := range []string{"ListMachines", "LinkMachineStatus", "DesktopSources"} {
 		if params := paramsByOp[op]; len(params.Properties) != 0 || params.AdditionalProperties == nil || *params.AdditionalProperties {
 			t.Errorf("%s must reject all parameters", op)
 		}
 	}
+	requireExactObjectFields(t, paramsByOp, "DesktopRestart", []string{"desktop_id", "sdp"}, []string{"desktop_id", "sdp"})
+	requireExactObjectFields(t, paramsByOp, "DesktopClipboardRead", []string{"desktop_id"}, []string{"desktop_id"})
+	requireExactObjectFields(t, paramsByOp, "DesktopClipboardWrite", []string{"desktop_id", "operation_id", "text"}, []string{"desktop_id", "operation_id", "text"})
+	requireExactObjectFields(t, paramsByOp, "DesktopSelectSource", []string{"desktop_id", "operation_id", "source_id"}, []string{"desktop_id", "operation_id", "source_id"})
+	requireExactObjectFields(t, paramsByOp, "DesktopSetQuality", []string{"desktop_id", "operation_id", "quality", "audio"}, []string{"desktop_id", "operation_id"})
 
 	// Stage-2 V2 upload surface: the dedicated state def reports the V2 chunk
 	// bound, and the V2 write carries the larger base64 payload bound. The

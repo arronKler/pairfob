@@ -236,6 +236,16 @@ Tap the session chrome `···`. Missing items are not drawn. **Rename tab**, **
 
 The web surface does not offer arbitrary shell, deleting worktrees, or yanking the computer window to the front.
 
+## Remote desktop (macOS)
+
+Once a paired Mac (macOS 13 or later) has completed `pairfob desktop setup`, a **Desktop** entry appears in the phone bottom bar and the wide-screen left rail, and under **Remote desktop & wake** → **Open desktop** on the computer's details page. Remote desktop runs strictly over a **direct P2P connection** with zero media traffic through the relay; if the session is currently relayed, Pairfob offers **Try direct P2P** without interrupting your terminal sessions. Host setup, standby and recovery are in [Install](/install#access-your-mac-desktop-while-away).
+
+- **Access, quality, audio and displays:** switch between **View** and **Control** (when control is authorized on the Mac) from the top bar or **Quality & audio**. Live controls switch quality presets (**Balanced** `1080p · 60fps`, **Sharper text** `2560p · 30fps`, **Smooth motion** `720p · 60fps`), toggle **Share system audio** (stereo Opus, with a **Mute** control), and switch between authorized displays when the Mac was set up for all displays. Default access mode, quality and audio preferences can be saved under **Remote desktop & wake** in computer settings.
+- **Phone and tablet touch controls:** **Trackpad** mode provides relative cursor movement, tap-to-click, **Left click** / **Drag lock** (**Release drag**) / **Right click**, two-finger drag to scroll, and two-finger tap for right click. Switch to **Direct tap** to tap directly on screen, with two-finger pinch to zoom (or **2× zoom**), single-finger pan while zoomed, and double-tap to reset zoom. Open **Keys / IME** for the **IME text & shortcuts** drawer (latched `⌘`/`⌃`/`⌥`/`⇧` modifiers, quick keys, and IME text submission).
+- **Desktop browser mouse and keyboard:** click the desktop canvas for mouse and hardware keyboard control (including hardware key repeat); press `Shift+Tab` to release keyboard focus back to the browser. Use **Shortcuts** in the top bar to send macOS shortcuts that browsers intercept (`⌘Tab`, `⌘Space`, `⌘C`, `⌘V`, `⌘W`, `⌃⌘Q`).
+- **Clipboard:** open **Clipboard** to manually **Copy from Mac** or **Paste to Mac** over the encrypted P2P channel (plain text up to 256 KiB; **Paste to Mac** requires **Control** mode, with a manual fallback box if the browser restricts clipboard access).
+- **Diagnostics, recovery and host stop:** tap the P2P status chip for **Connection details** (transport route, network RTT, resolution, FPS / bitrate, Mac encode, jitter buffer, decode and compositor timings, dropped frames, and `0 B` relay verification). Stalled video pauses input automatically to prevent blind clicks while requesting a keyframe; transient network drops trigger automatic ICE recovery and reconnection. End a session anytime with **Disconnect**, from the Mac menu bar (**`Pairfob ●`**), or by pressing **`⌃⌥⌘⎋`** (`Control-Option-Command-Esc`) on the Mac.
+
 ## Settings
 
 Tap **Settings** at the bottom on a phone, or at the bottom of the left rail on a wide screen.

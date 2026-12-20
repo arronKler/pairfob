@@ -3,6 +3,7 @@ import { bindSessionOwnerFromLive } from "../features/session/bind-live";
 import { applyComposeDraft, bumpViewIncarnation, parkComposeView } from "../features/session/drafts/compose-drafts";
 import { openPaneId } from "../features/session/session-store";
 import { setSettingsSection } from "../features/settings/settings-section";
+import { enterWorkspace } from "../features/workspace";
 import { commitView } from "./host";
 import {
   currentScreen,
@@ -55,4 +56,11 @@ export function leaveDesktop(): void {
 
 export function toggleDesktopLayoutRail(): void {
   toggleDesktopRail(!isRoomy());
+}
+
+/** Jump from Remote Desktop straight to the active pane's workspace files without resizing its PTY. */
+export function openFilesFromDesktop(): void {
+  const paneId = openPaneId();
+  if (!paneId) return;
+  void enterWorkspace(paneId, undefined, false, "files");
 }

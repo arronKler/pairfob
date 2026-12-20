@@ -4,54 +4,42 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
 	"unicode"
-	"unicode/utf8"
 
-	"pairfob/internal/crypto/aead"
 	"pairfob/internal/remotedesktop"
 )
 
-const maxDesktopClipboardOps = 1024
+var desktopDisplayID = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
 
-type desktopClipboardOps struct {
-	seen  map[string]struct{}
-	order []string
+func validDisplayID(id string) bool {
+	return len(id) > 0 && len(id) <= 128 && desktopDisplayID.MatchString(id)
 }
 
-func (c *desktopClipboardOps) claim(opID string) bool {
-	if c.seen == nil {
-		c.seen = make(map[string]struct{})
-	}
-	if _, exists := c.seen[opID]; exists {
-		return false
-	}
-	if len(c.order) >= maxDesktopClipboardOps {
-		delete(c.seen, c.order[0])
-		c.order = c.order[1:]
-	}
-	c.order = append(c.order, opID)
-	c.seen[opID] = struct{}{}
-	return true
+func validDesktopQuality(q string) bool {
+	return q == "balanced" || q == "detail" || q == "motion"
 }
 
 // Engine.mu owns the single reservation, including while capture is starting.
 type desktopSlot struct {
-	released     chan struct{}
-	grantID      string
-	owner        *sess
-	id           string
-	cancel       context.CancelFunc
-	ctx          context.Context
-	stream       remotedesktop.Stream
-	control      bool
-	restarting   bool
-	sequence     uint64
-	lease        *time.Timer
-	closeReason  string
-	clipboardOps desktopClipboardOps
+	released      chan struct{}
+	grantID       string
+	owner         *sess
+	id            string
+	cancel        context.CancelFunc
+	ctx           context.Context
+	stream        remotedesktop.Stream
+	control       bool
+	restarting    bool
+	reconfiguring bool
+	sequence      uint64
+	lease         *time.Timer
+	closeReason   string
+	clipboardOps  desktopOpSet
+	reconfigOps   desktopOpSet
 }
 
 // Called with Engine.mu held. Keep the first host decision through cleanup.
@@ -108,13 +96,17 @@ func (e *Engine) desktopPolicy() remotedesktop.Policy {
 func (e *Engine) rpcDesktopOpen(s *sess, id string, raw json.RawMessage) {
 	var req remotedesktop.Request
 	if badParams(raw, &req) || !operationName.MatchString(req.OperationID) || len(req.SDP) == 0 || len(req.SDP) > maxSDPBytes ||
-		(req.Quality != "balanced" && req.Quality != "detail" && req.Quality != "motion") {
+		!validDesktopQuality(req.Quality) || (req.Display != "" && !validDisplayID(req.Display)) {
 		e.replyErr(s, id, "invalid_argument", "invalid desktop offer")
 		return
 	}
 	policy := e.desktopPolicy()
 	if !policy.View || (req.Control && !policy.Control) {
 		e.replyErr(s, id, "unsupported", "desktop access is disabled on this computer")
+		return
+	}
+	if req.Display != "" && !policy.AllowsDisplay(req.Display) {
+		e.replyErr(s, id, "forbidden", "requested display is not authorized")
 		return
 	}
 	e.mu.Lock()
@@ -175,6 +167,11 @@ func (e *Engine) rpcDesktopOpen(s *sess, id string, raw json.RawMessage) {
 		if !policy.View || (req.Control && !policy.Control) {
 			e.mu.Unlock()
 			e.replyErr(s, id, "unsupported", "desktop access is disabled on this computer")
+			return
+		}
+		if req.Display != "" && !policy.AllowsDisplay(req.Display) {
+			e.mu.Unlock()
+			e.replyErr(s, id, "forbidden", "requested display is not authorized")
 			return
 		}
 	}
@@ -238,7 +235,7 @@ func (e *Engine) startDesktop(slot *desktopSlot, id, label string, req remotedes
 				return
 			case <-ticker.C:
 				p := e.desktopPolicy()
-				if p.GrantID != slot.grantID || !p.View || (req.Control && !p.Control) {
+				if p.GrantID != slot.grantID || !p.View || (req.Control && !p.Control) || (req.Display != "" && !p.AllowsDisplay(req.Display)) {
 					e.mu.Lock()
 					slot.revoke()
 					e.mu.Unlock()
@@ -261,6 +258,11 @@ func (e *Engine) startDesktop(slot *desktopSlot, id, label string, req remotedes
 			e.replyErr(slot.owner, id, "kicked", "desktop session taken over by another window")
 			return
 		}
+		if errors.Is(err, remotedesktop.ErrDisplayForbidden) {
+			e.audit("desktop_open_failed", map[string]any{"device_id": slot.owner.deviceID})
+			e.replyErr(slot.owner, id, "forbidden", err.Error())
+			return
+		}
 		message := "desktop startup expired or was cancelled"
 		if err != nil && !errors.Is(err, context.Canceled) {
 			err = remotedesktop.NormalizeReasonError(err, "")
@@ -276,7 +278,7 @@ func (e *Engine) startDesktop(slot *desktopSlot, id, label string, req remotedes
 	}
 	e.mu.Lock()
 	policy := e.desktopPolicy()
-	if policy.GrantID != slot.grantID || !policy.View || (req.Control && !policy.Control) {
+	if policy.GrantID != slot.grantID || !policy.View || (req.Control && !policy.Control) || (req.Display != "" && !policy.AllowsDisplay(req.Display)) {
 		slot.revoke()
 	}
 	if !e.desktopLiveLocked(slot.owner) || slot.ctx.Err() != nil {
@@ -285,6 +287,11 @@ func (e *Engine) startDesktop(slot *desktopSlot, id, label string, req remotedes
 		if reason == "preempted" {
 			e.audit("desktop_open_failed", map[string]any{"device_id": slot.owner.deviceID, "reason": reason})
 			e.replyErr(slot.owner, id, "kicked", "desktop session taken over by another window")
+			return
+		}
+		if errors.Is(err, remotedesktop.ErrDisplayForbidden) {
+			e.audit("desktop_open_failed", map[string]any{"device_id": slot.owner.deviceID})
+			e.replyErr(slot.owner, id, "forbidden", err.Error())
 			return
 		}
 		e.replyErr(slot.owner, id, "forbidden", "desktop permission changed during startup")
@@ -438,193 +445,4 @@ func (e *Engine) authorizeActiveDesktopLocked(s *sess, id, op, desktopID string,
 		return nil, false
 	}
 	return slot, true
-}
-
-type desktopRestartParams struct {
-	Desktop string `json:"desktop_id"`
-	SDP     string `json:"sdp"`
-}
-
-func (e *Engine) rpcDesktopRestart(s *sess, id string, raw json.RawMessage) {
-	var p desktopRestartParams
-	if badParams(raw, &p) || !operationName.MatchString(p.Desktop) || len(p.SDP) == 0 || len(p.SDP) > maxSDPBytes {
-		e.replyErr(s, id, "invalid_argument", "invalid desktop restart offer")
-		return
-	}
-	policy := e.desktopPolicy()
-	e.mu.Lock()
-	slot, ok := e.authorizeActiveDesktopLocked(s, id, "DesktopRestart", p.Desktop, policy)
-	if !ok {
-		return
-	}
-	restarter, ok := slot.stream.(directRestarter)
-	if !ok {
-		e.mu.Unlock()
-		e.replyErr(s, id, "unsupported", "desktop restart is unavailable")
-		return
-	}
-	if slot.restarting {
-		e.mu.Unlock()
-		e.replyErr(s, id, "conflict", "desktop restart already active")
-		return
-	}
-	slot.restarting = true
-	slotCtx := slot.ctx
-	deviceID := slot.owner.deviceID
-	e.mu.Unlock()
-
-	ctx, cancel := context.WithTimeout(slotCtx, directRestartTimeout)
-	defer cancel()
-	answerSDP, err := restarter.Restart(ctx, p.SDP)
-
-	e.mu.Lock()
-	slot.restarting = false
-	if err != nil {
-		if !e.desktopLiveLocked(s) {
-			e.mu.Unlock()
-			e.replyErr(s, id, "forbidden", "desktop session is unavailable")
-			return
-		}
-		if e.desktop != slot || slot.ctx.Err() != nil {
-			owned := e.desktop == slot && slot.owner == s && slot.id == p.Desktop
-			e.replyDesktopEndedLocked(s, id, "DesktopRestart", p.Desktop, e.desktop, owned)
-			return
-		}
-		e.mu.Unlock()
-		e.audit("desktop_restart_failed", map[string]any{"device_id": deviceID})
-		if errors.Is(err, remotedesktop.ErrUnavailable) {
-			e.replyErr(s, id, "unsupported", "desktop restart is unavailable")
-			return
-		}
-		e.replyErr(s, id, "conflict", err.Error())
-		return
-	}
-	if !e.desktopLiveLocked(s) {
-		e.mu.Unlock()
-		e.replyErr(s, id, "forbidden", "desktop session is unavailable")
-		return
-	}
-	if e.desktop != slot || slot.ctx.Err() != nil {
-		owned := e.desktop == slot && slot.owner == s && slot.id == p.Desktop
-		e.replyDesktopEndedLocked(s, id, "DesktopRestart", p.Desktop, e.desktop, owned)
-		return
-	}
-	if slot.lease != nil {
-		slot.lease.Reset(12 * time.Second)
-	}
-	e.mu.Unlock()
-	if !e.reply(s, id, map[string]string{"sdp": answerSDP}) {
-		return
-	}
-	e.audit("desktop_restart", map[string]any{"device_id": deviceID})
-}
-
-type desktopClipboard interface {
-	ReadClipboard() (string, error)
-	WriteClipboard(string) error
-}
-
-type desktopClipboardReadParams struct {
-	Desktop string `json:"desktop_id"`
-}
-
-func (e *Engine) rpcDesktopClipboardRead(s *sess, id string, raw json.RawMessage) {
-	var p desktopClipboardReadParams
-	if badParams(raw, &p) || !operationName.MatchString(p.Desktop) {
-		e.replyErr(s, id, "invalid_argument", "invalid desktop clipboard read")
-		return
-	}
-	policy := e.desktopPolicy()
-	e.mu.Lock()
-	if _, ok := e.authorizeActiveDesktopLocked(s, id, "DesktopClipboardRead", p.Desktop, policy); !ok {
-		return
-	}
-	clip, ok := e.Desktop.(desktopClipboard)
-	e.mu.Unlock()
-	if !ok {
-		e.replyErr(s, id, "unsupported", "desktop clipboard is unavailable")
-		return
-	}
-	text, err := clip.ReadClipboard()
-	if err != nil {
-		switch {
-		case errors.Is(err, remotedesktop.ErrUnavailable):
-			e.replyErr(s, id, "unsupported", "desktop clipboard is unavailable")
-		case errors.Is(err, remotedesktop.ErrClipboardTooLarge):
-			e.replyErr(s, id, "too_large", "clipboard text exceeds 256 KiB")
-		default:
-			e.replyErr(s, id, "internal", "could not read desktop clipboard")
-		}
-		return
-	}
-	if !utf8.ValidString(text) {
-		e.replyErr(s, id, "internal", "desktop clipboard is not valid UTF-8")
-		return
-	}
-	if len(text) > remotedesktop.MaxClipboardBytes {
-		e.replyErr(s, id, "too_large", "clipboard text exceeds 256 KiB")
-		return
-	}
-	if e.reply(s, id, map[string]string{"text": text}) {
-		e.audit("desktop_clipboard_read", map[string]any{"device_id": s.deviceID, "bytes": len(text)})
-	}
-}
-
-type desktopClipboardWriteParams struct {
-	Desktop     string  `json:"desktop_id"`
-	OperationID string  `json:"operation_id"`
-	Text        *string `json:"text"`
-}
-
-func (e *Engine) rpcDesktopClipboardWrite(s *sess, id string, raw json.RawMessage) {
-	if len(raw) > aead.MaxPlaintext {
-		e.replyErr(s, id, "too_large", "clipboard text exceeds 256 KiB")
-		return
-	}
-	var p desktopClipboardWriteParams
-	if badParams(raw, &p) || !operationName.MatchString(p.Desktop) || !operationName.MatchString(p.OperationID) ||
-		p.Text == nil || !utf8.ValidString(*p.Text) {
-		e.replyErr(s, id, "invalid_argument", "invalid desktop clipboard write")
-		return
-	}
-	if len(*p.Text) > remotedesktop.MaxClipboardBytes {
-		e.replyErr(s, id, "too_large", "clipboard text exceeds 256 KiB")
-		return
-	}
-	policy := e.desktopPolicy()
-	e.mu.Lock()
-	slot, ok := e.authorizeActiveDesktopLocked(s, id, "DesktopClipboardWrite", p.Desktop, policy)
-	if !ok {
-		return
-	}
-	if !slot.control || !policy.Control {
-		e.mu.Unlock()
-		e.replyErr(s, id, "forbidden", "desktop control is not enabled")
-		return
-	}
-	clip, ok := e.Desktop.(desktopClipboard)
-	if !ok {
-		e.mu.Unlock()
-		e.replyErr(s, id, "unsupported", "desktop clipboard is unavailable")
-		return
-	}
-	if !slot.clipboardOps.claim(p.OperationID) {
-		e.mu.Unlock()
-		e.replyErr(s, id, "conflict", "duplicate desktop clipboard write")
-		return
-	}
-	e.mu.Unlock()
-	if err := clip.WriteClipboard(*p.Text); err != nil {
-		switch {
-		case errors.Is(err, remotedesktop.ErrUnavailable):
-			e.replyErr(s, id, "unsupported", "desktop clipboard is unavailable")
-		case errors.Is(err, remotedesktop.ErrClipboardTooLarge):
-			e.replyErr(s, id, "too_large", "clipboard text exceeds 256 KiB")
-		default:
-			e.replyErr(s, id, "internal", "could not write desktop clipboard")
-		}
-		return
-	}
-	e.audit("desktop_clipboard_write", map[string]any{"device_id": s.deviceID, "bytes": len(*p.Text)})
-	e.reply(s, id, struct{}{})
 }

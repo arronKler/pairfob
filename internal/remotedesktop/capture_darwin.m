@@ -1,7 +1,13 @@
 #import "desktop_darwin.h"
 #import <AudioToolbox/AudioToolbox.h>
+#import <stdatomic.h>
+
+typedef struct {
+    atomic_bool retired;
+} PFEncoderContext;
 
 static VTCompressionSessionRef encoder;
+static PFEncoderContext *encoderCtx;
 static SCStream *stream API_AVAILABLE(macos(13.0));
 static dispatch_queue_t frames;
 static CVPixelBufferRef latest;
@@ -14,6 +20,10 @@ static SCStreamConfiguration *probeConfig API_AVAILABLE(macos(13.0));
 static uint64_t revision, observationToken;
 static double lastEvidence, encodedEvidence;
 static BOOL probing, needsKeyframe;
+static CGDirectDisplayID activeDisplayID;
+static NSString *activeQuality;
+static int activeWidth, activeHeight;
+static BOOL activeAudio, audioOutputAdded;
 
 static double hostNow(void) { return CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock())); }
 
@@ -27,6 +37,9 @@ static void reportEvidence(uint64_t token) {
 
 static void encoded(void *ctx, void *source, OSStatus status, VTEncodeInfoFlags flags, CMSampleBufferRef sample) {
     @autoreleasepool {
+        (void)flags;
+        PFEncoderContext *ectx = (PFEncoderContext *)ctx;
+        if (ectx && atomic_load(&ectx->retired)) return;
         if (status) { PFStop(@"H.264 encoder interrupted"); return; }
         if (!sample) return;
         CMFormatDescriptionRef fmt = CMSampleBufferGetFormatDescription(sample);
@@ -133,7 +146,7 @@ static void requestKeyframe(void) {
 
 void PFEncoderFeedback(BOOL keyframe, NSInteger bitrate) {
     dispatch_async(frames, ^{
-        if (bitrate >= 500000 && bitrate <= 12000000)
+        if (encoder && bitrate >= 500000 && bitrate <= 12000000)
             VTSessionSetProperty(encoder,kVTCompressionPropertyKey_AverageBitRate,(CFNumberRef)@(bitrate));
         if (keyframe) {
             if (@available(macOS 13.0,*)) requestKeyframe();
@@ -167,40 +180,151 @@ API_AVAILABLE(macos(13.0))
 }
 @end
 
-void PFStartCapture(SCDisplay *d, NSString *quality, BOOL audio, void (^ready)(NSError *)) {
+static PFFrames *streamSink API_AVAILABLE(macos(13.0));
+
+static void qualityParams(NSString *quality, int *maxEdge, int *fps, int *bitrate) {
     BOOL detail = [quality isEqual:@"detail"], motion = [quality isEqual:@"motion"];
-    int maxEdge = detail ? 2560 : motion ? 1280 : 1920, fps = detail ? 30 : 60;
-    size_t w = CGDisplayPixelsWide(d.displayID), h = CGDisplayPixelsHigh(d.displayID);
-    double scale = fmin(1.0, (double)maxEdge/MAX(w,h));
-    SCStreamConfiguration *cfg = [SCStreamConfiguration new];
-    cfg.width = MAX(2, (int)(w*scale)/2*2); cfg.height = MAX(2, (int)(h*scale)/2*2);
-    cfg.minimumFrameInterval = CMTimeMake(1,fps); cfg.queueDepth = 3; cfg.showsCursor = YES;
-    cfg.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange;
-    if (audio && !PFPrepareAudio()) { PFStop(@"System audio encoder unavailable"); return; }
-    cfg.capturesAudio = audio; cfg.sampleRate = 48000; cfg.channelCount = 2;
-    NSDictionary *spec = @{(id)kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder:@YES};
-    OSStatus status = VTCompressionSessionCreate(NULL,(int)cfg.width,(int)cfg.height,kCMVideoCodecType_H264,
-        (CFDictionaryRef)spec,NULL,NULL,encoded,NULL,&encoder);
-    NSDictionary *props = @{(id)kVTCompressionPropertyKey_RealTime:@YES,(id)kVTCompressionPropertyKey_AllowFrameReordering:@NO,
-        (id)kVTCompressionPropertyKey_ProfileLevel:(id)kVTProfileLevel_H264_Baseline_AutoLevel,
-        (id)kVTCompressionPropertyKey_AverageBitRate:@(detail ? 12000000 : motion ? 4500000 : 8000000),
-        (id)kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration:@1,(id)kVTCompressionPropertyKey_MaxKeyFrameInterval:@(fps)};
-    if (status || VTSessionSetProperties(encoder,(CFDictionaryRef)props) || VTCompressionSessionPrepareToEncodeFrames(encoder)) {
-        PFStop(@"Hardware H.264 encoder unavailable"); return;
+    *maxEdge = detail ? 2560 : motion ? 1280 : 1920;
+    *fps = detail ? 30 : 60;
+    *bitrate = detail ? 12000000 : motion ? 4500000 : 8000000;
+}
+
+static void retireEncoder(VTCompressionSessionRef session, PFEncoderContext *ctx) {
+    if (ctx) atomic_store(&ctx->retired, true);
+    if (session) {
+        VTCompressionSessionCompleteFrames(session, kCMTimeInvalid);
+        VTCompressionSessionInvalidate(session);
+        CFRelease(session);
     }
-    PFFrames *sink = [PFFrames new];
-    SCContentFilter *filter = [[SCContentFilter alloc] initWithDisplay:d excludingWindows:@[]];
-    selectedFilter = filter;
-    probeConfig = [SCStreamConfiguration new];
-    probeConfig.width = cfg.width; probeConfig.height = cfg.height;
-    probeConfig.pixelFormat = cfg.pixelFormat; probeConfig.showsCursor = cfg.showsCursor;
-    stream = [[SCStream alloc] initWithFilter:filter configuration:cfg delegate:sink];
+    free(ctx);
+}
+
+static void replaceEncoder(VTCompressionSessionRef newEnc, PFEncoderContext *newCtx) {
+    VTCompressionSessionRef oldEnc = encoder;
+    PFEncoderContext *oldCtx = encoderCtx;
+    encoder = newEnc;
+    encoderCtx = newCtx;
+    retireEncoder(oldEnc, oldCtx);
+}
+
+static OSStatus createEncoder(int width, int height, NSString *quality,
+                              VTCompressionSessionRef *outSession, PFEncoderContext **outCtx) {
+    int maxEdge = 0, fps = 0, bitrate = 0;
+    qualityParams(quality, &maxEdge, &fps, &bitrate);
+    (void)maxEdge;
+    PFEncoderContext *ctx = calloc(1, sizeof(PFEncoderContext));
+    if (!ctx) return memFullErr;
+    VTCompressionSessionRef session = NULL;
+    NSDictionary *spec = @{(id)kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder:@YES};
+    OSStatus status = VTCompressionSessionCreate(NULL, width, height, kCMVideoCodecType_H264,
+        (CFDictionaryRef)spec, NULL, NULL, encoded, ctx, &session);
+    if (status != noErr || !session) {
+        free(ctx);
+        return status ? status : kVTParameterErr;
+    }
+    NSDictionary *props = @{
+        (id)kVTCompressionPropertyKey_RealTime:@YES,
+        (id)kVTCompressionPropertyKey_AllowFrameReordering:@NO,
+        (id)kVTCompressionPropertyKey_ProfileLevel:(id)kVTProfileLevel_H264_Baseline_AutoLevel,
+        (id)kVTCompressionPropertyKey_AverageBitRate:@(bitrate),
+        (id)kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration:@1,
+        (id)kVTCompressionPropertyKey_MaxKeyFrameInterval:@(fps)
+    };
+    status = VTSessionSetProperties(session, (CFDictionaryRef)props);
+    if (status == noErr) {
+        (void)VTSessionSetProperty(session, kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality, (CFTypeRef)@YES);
+        status = VTCompressionSessionPrepareToEncodeFrames(session);
+    }
+    if (status != noErr) {
+        retireEncoder(session, ctx);
+        return status;
+    }
+    *outSession = session;
+    *outCtx = ctx;
+    return noErr;
+}
+
+API_AVAILABLE(macos(13.0))
+static SCStreamConfiguration *makeProbeConfig(SCStreamConfiguration *cfg) {
+    SCStreamConfiguration *probe = [[SCStreamConfiguration new] autorelease];
+    probe.width = cfg.width;
+    probe.height = cfg.height;
+    probe.pixelFormat = cfg.pixelFormat;
+    probe.showsCursor = cfg.showsCursor;
+    return probe;
+}
+
+// Shared capture configuration path for startup and hot reconfiguration.
+API_AVAILABLE(macos(13.0))
+static SCStreamConfiguration *prepareCaptureConfig(SCDisplay *d, NSString *quality, BOOL audio,
+                                                   BOOL needEncoder,
+                                                   VTCompressionSessionRef *outEncoder,
+                                                   PFEncoderContext **outCtx,
+                                                   int *outWidth, int *outHeight,
+                                                   NSString **outError) {
+    int maxEdge = 0, fps = 0, bitrate = 0;
+    qualityParams(quality, &maxEdge, &fps, &bitrate);
+    (void)bitrate;
+    size_t w = CGDisplayPixelsWide(d.displayID), h = CGDisplayPixelsHigh(d.displayID);
+    if (!w) w = (size_t)d.width;
+    if (!h) h = (size_t)d.height;
+    double scale = fmin(1.0, (double)maxEdge / MAX(w, h));
+    int encW = MAX(2, (int)(w * scale) / 2 * 2);
+    int encH = MAX(2, (int)(h * scale) / 2 * 2);
+    SCStreamConfiguration *cfg = [[SCStreamConfiguration new] autorelease];
+    cfg.width = encW;
+    cfg.height = encH;
+    cfg.minimumFrameInterval = CMTimeMake(1, fps);
+    cfg.queueDepth = 3;
+    cfg.showsCursor = YES;
+    cfg.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange;
+    if (audio && !PFPrepareAudio()) {
+        if (outError) *outError = @"System audio encoder unavailable";
+        return nil;
+    }
+    cfg.capturesAudio = audio;
+    cfg.sampleRate = 48000;
+    cfg.channelCount = 2;
+    if (needEncoder) {
+        if (createEncoder(encW, encH, quality, outEncoder, outCtx) != noErr) {
+            if (outError) *outError = @"Hardware H.264 encoder unavailable";
+            return nil;
+        }
+    }
+    if (outWidth) *outWidth = encW;
+    if (outHeight) *outHeight = encH;
+    return cfg;
+}
+
+void PFStartCapture(SCDisplay *d, NSString *quality, BOOL audio, void (^ready)(NSError *)) {
+    NSString *errMsg = nil;
+    VTCompressionSessionRef newEnc = NULL;
+    PFEncoderContext *newCtx = NULL;
+    int encW = 0, encH = 0;
+    SCStreamConfiguration *cfg = prepareCaptureConfig(d, quality, audio, YES, &newEnc, &newCtx, &encW, &encH, &errMsg);
+    if (!cfg) {
+        PFStop(errMsg ?: @"Capture initialization failed");
+        return;
+    }
+    replaceEncoder(newEnc, newCtx);
+    activeDisplayID = d.displayID;
+    [activeQuality release];
+    activeQuality = [quality copy];
+    activeWidth = encW;
+    activeHeight = encH;
+    activeAudio = audio;
+    PFSetAudioEnabled(audio);
+    streamSink = [PFFrames new];
+    selectedFilter = [[SCContentFilter alloc] initWithDisplay:d excludingWindows:@[]];
+    probeConfig = [makeProbeConfig(cfg) retain];
+    stream = [[SCStream alloc] initWithFilter:selectedFilter configuration:cfg delegate:streamSink];
     frames = dispatch_queue_create("pairfob.desktop.frames",DISPATCH_QUEUE_SERIAL);
     NSError *error = nil;
-    if (![stream addStreamOutput:sink type:SCStreamOutputTypeScreen sampleHandlerQueue:frames error:&error] ||
-        (audio && ![stream addStreamOutput:sink type:SCStreamOutputTypeAudio sampleHandlerQueue:frames error:&error])) {
+    if (![stream addStreamOutput:streamSink type:SCStreamOutputTypeScreen sampleHandlerQueue:frames error:&error] ||
+        (audio && ![stream addStreamOutput:streamSink type:SCStreamOutputTypeAudio sampleHandlerQueue:frames error:&error])) {
         PFStop(error.localizedDescription); return;
     }
+    audioOutputAdded = audio;
     [stream startCaptureWithCompletionHandler:^(NSError *err) {
         ready(err);
         if (err) return;
@@ -211,4 +335,112 @@ void PFStartCapture(SCDisplay *d, NSString *quality, BOOL audio, void (^ready)(N
         });
         dispatch_resume(refresh);
     }];
+}
+
+void PFReconfigureCapture(SCDisplay *d, NSString *quality, BOOL audio, void (^completion)(NSError *)) {
+    SCDisplay *targetDisplay = d;
+    NSString *targetQuality = [[(quality ?: @"balanced") copy] autorelease];
+    void (^done)(NSError *) = [[completion copy] autorelease];
+    dispatch_async(frames, ^{
+        if (!stream || !targetDisplay) {
+            NSError *err = [NSError errorWithDomain:@"pairfob.desktop" code:1
+                                           userInfo:@{NSLocalizedDescriptionKey: @"Capture stream unavailable"}];
+            if (done) done(err);
+            return;
+        }
+        BOOL displayChanged = (targetDisplay.displayID != activeDisplayID);
+        BOOL prevAudio = activeAudio;
+        BOOL needEncoder = displayChanged || ![targetQuality isEqualToString:activeQuality];
+        if (!audio) {
+            // Drop any residual audio callbacks immediately before updateConfiguration settles.
+            PFSetAudioEnabled(NO);
+            PFResetAudio();
+        }
+        NSString *errMsg = nil;
+        VTCompressionSessionRef newEnc = NULL;
+        PFEncoderContext *newCtx = NULL;
+        int encW = 0, encH = 0;
+        SCStreamConfiguration *cfg = prepareCaptureConfig(targetDisplay, targetQuality, audio, needEncoder,
+                                                          &newEnc, &newCtx, &encW, &encH, &errMsg);
+        if (!cfg) {
+            if (!audio && prevAudio) PFSetAudioEnabled(YES);
+            NSError *err = [NSError errorWithDomain:@"pairfob.desktop" code:2
+                                           userInfo:@{NSLocalizedDescriptionKey: errMsg ?: @"Reconfigure failed"}];
+            if (done) done(err);
+            return;
+        }
+        if (audio && !audioOutputAdded) {
+            NSError *addErr = nil;
+            if (![stream addStreamOutput:streamSink type:SCStreamOutputTypeAudio sampleHandlerQueue:frames error:&addErr]) {
+                retireEncoder(newEnc, newCtx);
+                NSError *err = addErr ?: [NSError errorWithDomain:@"pairfob.desktop" code:3
+                                                         userInfo:@{NSLocalizedDescriptionKey: @"Unable to attach system audio"}];
+                if (done) done(err);
+                return;
+            }
+            audioOutputAdded = YES;
+        }
+        SCContentFilter *newFilter = displayChanged
+            ? [[[SCContentFilter alloc] initWithDisplay:targetDisplay excludingWindows:@[]] autorelease]
+            : nil;
+        SCStreamConfiguration *newProbe = makeProbeConfig(cfg);
+        void (^applyConfig)(NSError *) = [[^(NSError *filterErr) {
+            if (filterErr) {
+                dispatch_async(frames, ^{
+                    retireEncoder(newEnc, newCtx);
+                    if (!audio && prevAudio) PFSetAudioEnabled(YES);
+                    if (done) done(filterErr);
+                });
+                return;
+            }
+            [stream updateConfiguration:cfg completionHandler:^(NSError *cfgErr) {
+                dispatch_async(frames, ^{
+                    if (cfgErr) {
+                        if (newFilter && selectedFilter) {
+                            [stream updateContentFilter:selectedFilter completionHandler:^(NSError *rollbackErr){ (void)rollbackErr; }];
+                        }
+                        retireEncoder(newEnc, newCtx);
+                        if (!audio && prevAudio) PFSetAudioEnabled(YES);
+                        if (done) done(cfgErr);
+                        return;
+                    }
+                    if (newFilter) {
+                        [selectedFilter release];
+                        selectedFilter = [newFilter retain];
+                    }
+                    [probeConfig release];
+                    probeConfig = [newProbe retain];
+                    if (newEnc) {
+                        replaceEncoder(newEnc, newCtx);
+                    }
+                    activeDisplayID = targetDisplay.displayID;
+                    [activeQuality release];
+                    activeQuality = [targetQuality copy];
+                    activeWidth = encW;
+                    activeHeight = encH;
+                    activeAudio = audio;
+                    if (audio) {
+                        PFResetAudio();
+                        PFSetAudioEnabled(YES);
+                    } else {
+                        PFSetAudioEnabled(NO);
+                        PFResetAudio();
+                    }
+                    if (displayChanged || newEnc) {
+                        if (latest) { CVPixelBufferRelease(latest); latest = NULL; }
+                        lastEvidence = 0;
+                        encodedEvidence = 0;
+                        revision++;
+                        requestKeyframe();
+                    }
+                    if (done) done(nil);
+                });
+            }];
+        } copy] autorelease];
+        if (newFilter) {
+            [stream updateContentFilter:newFilter completionHandler:applyConfig];
+        } else {
+            applyConfig(nil);
+        }
+    });
 }

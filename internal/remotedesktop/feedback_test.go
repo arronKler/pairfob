@@ -1,6 +1,7 @@
 package remotedesktop
 
 import (
+	"sync"
 	"testing"
 	"time"
 
@@ -34,4 +35,47 @@ func TestDesktopVideoFeedback(t *testing.T) {
 	if <-f.rates != 750000 {
 		t.Fatal("clean network did not recover")
 	}
+}
+
+func TestDesktopVideoFeedbackSetQualityConcurrent(t *testing.T) {
+	f := newVideoFeedback("balanced")
+	f.setQuality("detail")
+	now := time.Now()
+	// After switching to detail (12 Mbps ceiling), 12.5% loss drops to 9 Mbps.
+	f.receive([]rtcp.Packet{&rtcp.ReceiverReport{Reports: []rtcp.ReceptionReport{{FractionLost: 32}}}}, now)
+	if rate := <-f.rates; rate != 9000000 {
+		t.Fatalf("detail loss rate = %d, want 9000000", rate)
+	}
+	// Switching to motion drains any stale queued rate and resets ceiling to 4.5 Mbps.
+	f.receive([]rtcp.Packet{&rtcp.ReceiverReport{Reports: []rtcp.ReceptionReport{{FractionLost: 32}}}}, now.Add(2*time.Second))
+	f.setQuality("motion")
+	if len(f.rates) != 0 {
+		t.Fatalf("setQuality did not drain stale queued rate")
+	}
+	f.receive([]rtcp.Packet{&rtcp.ReceiverReport{Reports: []rtcp.ReceptionReport{{FractionLost: 32}}}}, now.Add(3*time.Second))
+	if rate := <-f.rates; rate != 3375000 {
+		t.Fatalf("motion loss rate = %d, want 3375000", rate)
+	}
+
+	// Concurrent receive + setQuality must be race-free under -race.
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		base := time.Now()
+		for i := 0; i < 200; i++ {
+			f.receive([]rtcp.Packet{
+				&rtcp.PictureLossIndication{},
+				&rtcp.ReceiverReport{Reports: []rtcp.ReceptionReport{{FractionLost: uint8(i % 40)}}},
+			}, base.Add(time.Duration(i)*time.Second))
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		presets := []string{"balanced", "detail", "motion"}
+		for i := 0; i < 200; i++ {
+			f.setQuality(presets[i%len(presets)])
+		}
+	}()
+	wg.Wait()
 }

@@ -123,3 +123,110 @@ test("desktop restart and bidirectional clipboard RPCs match wire contracts and 
   await expect(desktop.clipboardWrite("x")).rejects.toThrow("disconnected");
   closed = true;
 });
+
+test("desktop open optional display and hot reconfigure RPCs match wire contracts and reject after close", async () => {
+  const calls: Array<{ op: string; params: Record<string, unknown>; timeout: number }> = [];
+  let nextReply: Record<string, unknown> | null = null;
+  const transport = {
+    kind: "p2p",
+    async rpc(op: string, params: Record<string, unknown>, timeout: number) {
+      calls.push({ op, params, timeout });
+      if (nextReply) {
+        const reply = nextReply;
+        nextReply = null;
+        return reply;
+      }
+      if (op === "DesktopOpen") {
+        return {
+          sdp: "answer",
+          display: "Studio Display",
+          source_id: "disp-2",
+          quality: "detail",
+          control: true,
+          audio: true,
+        };
+      }
+      if (op === "DesktopSources") {
+        return {
+          switchable: true,
+          sources: [
+            { id: "disp-1", name: "Built-in Retina", width: 3456, height: 2234, primary: true, active: false },
+            { id: "disp-2", name: "Studio Display", width: 5120, height: 2880, primary: false, active: true },
+          ],
+        };
+      }
+      if (op === "DesktopSelectSource") {
+        return { source_id: "disp-1", display: "Built-in Retina", width: 3456, height: 2234 };
+      }
+      if (op === "DesktopSetQuality") {
+        return {
+          quality: (params.quality as string | undefined) ?? "detail",
+          audio: (params.audio as boolean | undefined) ?? true,
+        };
+      }
+      return {};
+    },
+  };
+
+  // Omitting or passing empty display must not send display field on DesktopOpen.
+  const first = bindDesktop(() => transport);
+  await first.open("offer-a", true, true, "detail", "");
+  expect("display" in calls[0].params).toBe(false);
+  await first.close();
+
+  const desktop = bindDesktop(() => transport);
+  const opened = await desktop.open("offer-b", true, true, "detail", "disp-2");
+  expect(opened).toEqual({
+    sdp: "answer",
+    display: "Studio Display",
+    source_id: "disp-2",
+    quality: "detail",
+  });
+  const openCall = calls.find(c => c.op === "DesktopOpen" && c.params.sdp === "offer-b")!;
+  expect(openCall.params.display).toBe("disp-2");
+  const openId = openCall.params.operation_id as string;
+
+  const sources = await desktop.sources();
+  expect(sources).toEqual({
+    switchable: true,
+    sources: [
+      { id: "disp-1", name: "Built-in Retina", width: 3456, height: 2234, primary: true, active: false },
+      { id: "disp-2", name: "Studio Display", width: 5120, height: 2880, primary: false, active: true },
+    ],
+  });
+  expect(calls.at(-1)).toEqual({ op: "DesktopSources", params: {}, timeout: 5000 });
+
+  const selected = await desktop.selectSource("disp-1");
+  expect(selected).toEqual({ source_id: "disp-1", display: "Built-in Retina", width: 3456, height: 2234 });
+  expect(calls.at(-1)?.op).toBe("DesktopSelectSource");
+  expect(calls.at(-1)?.timeout).toBe(7000);
+  expect(calls.at(-1)?.params.desktop_id).toBe(openId);
+  expect(calls.at(-1)?.params.source_id).toBe("disp-1");
+  expect(calls.at(-1)?.params.operation_id).toMatch(/^op_[A-Za-z0-9_-]{16,128}$/);
+
+  const q1 = await desktop.setQuality({ quality: "motion" });
+  expect(q1).toEqual({ quality: "motion", audio: true });
+  expect(calls.at(-1)?.op).toBe("DesktopSetQuality");
+  expect(calls.at(-1)?.timeout).toBe(7000);
+  expect(calls.at(-1)?.params.desktop_id).toBe(openId);
+  expect(calls.at(-1)?.params.quality).toBe("motion");
+  expect("audio" in (calls.at(-1)?.params ?? {})).toBe(false);
+
+  const q2 = await desktop.setQuality({ audio: false });
+  expect(q2).toEqual({ quality: "detail", audio: false });
+  expect(calls.at(-1)?.params.audio).toBe(false);
+  expect("quality" in (calls.at(-1)?.params ?? {})).toBe(false);
+
+  // Bad response shapes fail closed with bad_response.
+  nextReply = { switchable: "yes", sources: [] };
+  await expect(desktop.sources()).rejects.toMatchObject({ code: "bad_response" });
+  nextReply = { source_id: "", display: "x", width: 100, height: 100 };
+  await expect(desktop.selectSource("disp-1")).rejects.toMatchObject({ code: "bad_response" });
+  nextReply = { quality: "ultra", audio: true };
+  await expect(desktop.setQuality({ quality: "balanced" })).rejects.toMatchObject({ code: "bad_response" });
+
+  await desktop.close();
+  await expect(desktop.sources()).rejects.toThrow("disconnected");
+  await expect(desktop.selectSource("disp-1")).rejects.toThrow("disconnected");
+  await expect(desktop.setQuality({ quality: "balanced" })).rejects.toThrow("disconnected");
+});

@@ -76,7 +76,7 @@ test("trackpad feedback follows only accepted touch coordinates across letterbox
   } finally { input.detach(); }
 });
 
-test("hardware keyboard sends keydown/keyup with repeat filtering, preserves soft text, and releases on blur/hidden", () => {
+test("hardware keyboard forwards non-modifier autorepeat, filters modifier repeat, preserves soft text, and releases on blur/hidden", () => {
   const video = Object.assign(new EventTarget(), {
     videoWidth: 1920, videoHeight: 1080, clientWidth: 960, clientHeight: 540,
     getBoundingClientRect: () => ({ left: 0, top: 0, width: 960, height: 540 }),
@@ -91,19 +91,33 @@ test("hardware keyboard sends keydown/keyup with repeat filtering, preserves sof
     return ev;
   };
   try {
-    // Physical key press + auto-repeat suppression + release
+    // Non-modifier physical key forwards repeat: true keydowns, drops duplicate repeat: false, and sends one keyup
+    key("keydown", { key: "w", code: "KeyW", repeat: false });
     key("keydown", { key: "w", code: "KeyW", repeat: false });
     key("keydown", { key: "w", code: "KeyW", repeat: true });
     key("keydown", { key: "w", code: "KeyW", repeat: true });
     key("keyup", { key: "w", code: "KeyW" });
     expect(events.splice(0)).toEqual([
       { kind: "keydown", code: "KeyW", modifiers: 0, text: "w" },
+      { kind: "keydown", code: "KeyW", modifiers: 0, text: "w" },
+      { kind: "keydown", code: "KeyW", modifiers: 0, text: "w" },
       { kind: "keyup", code: "KeyW", modifiers: 0 },
     ]);
 
-    // Modifier key hold + Command keyup flushes swallowed non-modifier keys
-    key("keydown", { key: "Meta", code: "MetaLeft", metaKey: true });
-    key("keydown", { key: "a", code: "KeyA", metaKey: true });
+    // Non-printable hardware key (Backspace) repeats cleanly
+    key("keydown", { key: "Backspace", code: "Backspace", repeat: false });
+    key("keydown", { key: "Backspace", code: "Backspace", repeat: true });
+    key("keyup", { key: "Backspace", code: "Backspace" });
+    expect(events.splice(0)).toEqual([
+      { kind: "keydown", code: "Backspace", modifiers: 0 },
+      { kind: "keydown", code: "Backspace", modifiers: 0 },
+      { kind: "keyup", code: "Backspace", modifiers: 0 },
+    ]);
+
+    // Modifier key repeat (ShiftLeft / MetaLeft) is suppressed; Command keyup flushes swallowed non-modifier keys
+    key("keydown", { key: "Meta", code: "MetaLeft", metaKey: true, repeat: false });
+    key("keydown", { key: "Meta", code: "MetaLeft", metaKey: true, repeat: true });
+    key("keydown", { key: "a", code: "KeyA", metaKey: true, repeat: false });
     key("keyup", { key: "Meta", code: "MetaLeft", metaKey: false });
     expect(events.splice(0)).toEqual([
       { kind: "keydown", code: "MetaLeft", modifiers: 8 },
@@ -112,18 +126,93 @@ test("hardware keyboard sends keydown/keyup with repeat filtering, preserves sof
       { kind: "keyup", code: "KeyA", modifiers: 0 },
     ]);
 
-    // Soft-keyboard / unmapped key keeps text intact; composing keys are ignored
-    key("keydown", { key: "é", code: "" });
+    // Soft-keyboard / unmapped key keeps text intact, filters repeat, and ignores composing keys
+    key("keydown", { key: "é", code: "", repeat: false });
+    key("keydown", { key: "é", code: "", repeat: true });
     key("keydown", { key: "Process", code: "KeyA", isComposing: true });
     expect(events.splice(0)).toEqual([{ kind: "text", text: "é" }]);
 
-    // Blur while a key is held sends release and clears held state so no stale keyup follows
-    key("keydown", { key: "Shift", code: "ShiftLeft", shiftKey: true });
+    // Modifier ShiftLeft repeat is suppressed; blur releases held keys cleanly
+    key("keydown", { key: "Shift", code: "ShiftLeft", shiftKey: true, repeat: false });
+    key("keydown", { key: "Shift", code: "ShiftLeft", shiftKey: true, repeat: true });
     video.dispatchEvent(new Event("blur"));
     key("keyup", { key: "Shift", code: "ShiftLeft", shiftKey: false });
     expect(events.splice(0)).toEqual([
       { kind: "keydown", code: "ShiftLeft", modifiers: 1 },
       { kind: "release" },
     ]);
+  } finally { input.detach(); }
+});
+
+test("direct touch coordinates 2-finger pinch, zoomed pan, and 1x remote scroll without stray clicks", () => {
+  const video = Object.assign(new EventTarget(), {
+    videoWidth: 400, videoHeight: 400, clientWidth: 400, clientHeight: 400,
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 400, height: 400 }),
+    setPointerCapture: () => {},
+  });
+  const events: DesktopEvent[] = [];
+  let currentZoom = 1;
+  const pinchLog: Array<[number, number, number]> = [];
+  const panLog: Array<[number, number]> = [];
+  let pinchEnds = 0;
+  let panEnds = 0;
+
+  const input = attachScreenInput(
+    video as unknown as HTMLVideoElement,
+    e => { events.push(e); return true; },
+    false,
+    undefined,
+    { x: 0.5, y: 0.5 },
+    {
+      getZoom: () => currentZoom,
+      onPinchStart() {},
+      onPinchMove(ratio, mdx, mdy) { pinchLog.push([ratio, mdx, mdy]); },
+      onPinchEnd() { pinchEnds += 1; },
+      onPanStart() {},
+      onPanMove(dx, dy) { panLog.push([dx, dy]); },
+      onPanEnd() { panEnds += 1; },
+    },
+  );
+  const touch = (type: string, id: number, x: number, y = 200) => video.dispatchEvent(Object.assign(new Event(type), {
+    pointerId: id, pointerType: "touch", clientX: x, clientY: y,
+  }));
+
+  try {
+    // 1) At 1x, 2-finger parallel drag still sends remote scroll events
+    touch("pointerdown", 1, 150, 200);
+    touch("pointerdown", 2, 210, 200);
+    touch("pointermove", 1, 140, 200);
+    touch("pointermove", 2, 200, 200);
+    touch("pointerup", 1, 140, 200);
+    touch("pointerup", 2, 200, 200);
+    expect(events.splice(0).map(e => e.kind)).toEqual(["scroll", "scroll"]);
+    expect(pinchLog).toEqual([]);
+    expect(panLog).toEqual([]);
+
+    // 2) At 1x, 2-finger gradual pinch enters pinch mode with ZERO remote scroll or click
+    touch("pointerdown", 3, 150, 200);
+    touch("pointerdown", 4, 250, 200);
+    touch("pointermove", 3, 146, 200);
+    touch("pointermove", 4, 254, 200);
+    touch("pointermove", 3, 140, 200);
+    touch("pointermove", 4, 260, 200);
+    touch("pointerup", 3, 140, 200);
+    touch("pointerup", 4, 260, 200);
+    expect(events).toEqual([]);
+    expect(pinchLog.length).toBeGreaterThanOrEqual(1);
+    expect(pinchLog.at(-1)?.[0]).toBeCloseTo(1.2, 2);
+    expect(pinchEnds).toBe(1);
+
+    // 3) While zoomed (2x), 2-finger parallel drag pans viewport with ZERO remote scroll
+    currentZoom = 2;
+    touch("pointerdown", 5, 150, 200);
+    touch("pointerdown", 6, 250, 200);
+    touch("pointermove", 5, 170, 210);
+    touch("pointermove", 6, 270, 210);
+    touch("pointerup", 5, 170, 210);
+    touch("pointerup", 6, 270, 210);
+    expect(events).toEqual([]);
+    expect(panLog).toEqual([[10, 5], [10, 5]]);
+    expect(panEnds).toBe(1);
   } finally { input.detach(); }
 });
