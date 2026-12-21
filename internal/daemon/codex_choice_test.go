@@ -110,7 +110,7 @@ func TestCodexChoicePromotion(t *testing.T) {
 		t.Fatalf("reads=%v want plan, quiet, done", reads)
 	}
 	for _, read := range rt.reads {
-		if read.source != runtime.SourceRecent || read.lines != codexDialogLines {
+		if read.source != runtime.SourceVisible || read.lines != codexDialogLines {
 			t.Fatalf("read=%+v", read)
 		}
 	}
