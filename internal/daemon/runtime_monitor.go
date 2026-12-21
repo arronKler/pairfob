@@ -364,7 +364,7 @@ func (e *Engine) reconcileRuntimeSession(ctx context.Context, session runtime.Se
 			}
 			// needs_you is ledger-owned above; keep this path for one-shot
 			// completions only.
-			if notify && kind == PushDone && allowPush && e.PushEnabled {
+			if notify && kind == PushDone && allowPush && e.PushEnabled && !e.skipRemoteMonitor(pane) {
 				emitPush(herdPushForPane(pane, current.workspaceLabel, current.tabLabel, kind))
 			}
 		}

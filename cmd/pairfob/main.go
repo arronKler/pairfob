@@ -141,9 +141,10 @@ func runDaemon(store *state.Store, sock string) error {
 		eng.Desktop = remotedesktop.LocalHost{Dir: store.Dir}
 	}
 	runtimeConfig := daemon.RuntimeConfig{
-		MuxProtocol: plan.Protocol,
-		PushEnabled: getenv("PAIRFOB_PUSH", "1") == "1",
-		AutoAdmit:   getenv("PAIRFOB_DEV_AUTO_ADMIT", "") == "1",
+		MuxProtocol:      plan.Protocol,
+		PushEnabled:      getenv("PAIRFOB_PUSH", "1") == "1",
+		LocalOnlyMonitor: getenv("PAIRFOB_MONITOR_REMOTE", "1") == "0",
+		AutoAdmit:        getenv("PAIRFOB_DEV_AUTO_ADMIT", "") == "1",
 	}
 	runtimeConfig.Origin = plan.Origin
 	if plan.NeedEnroll {
@@ -161,6 +162,9 @@ func runDaemon(store *state.Store, sock string) error {
 		runtimeConfig.RelayURL = plan.DialURL
 	}
 	target := eng.ConfigureRuntime(runtimeConfig)
+	if runtimeConfig.LocalOnlyMonitor {
+		log.Printf("remote monitor disabled (PAIRFOB_MONITOR_REMOTE=0): skipping remote choice reads and push")
+	}
 	if runtimeConfig.AutoAdmit {
 		log.Printf("DEV_AUTO_ADMIT accepted the active pairing slot")
 	}

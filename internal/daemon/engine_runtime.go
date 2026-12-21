@@ -3,13 +3,14 @@ package daemon
 // RuntimeConfig contains process-level overrides selected by the daemon
 // bootstrap. Empty identity and relay fields preserve restored state.
 type RuntimeConfig struct {
-	MuxProtocol    int
-	Origin         string
-	RelayURL       string
-	ReconnectToken string
-	DaemonID       string
-	PushEnabled    bool
-	AutoAdmit      bool
+	MuxProtocol      int
+	Origin           string
+	RelayURL         string
+	ReconnectToken   string
+	DaemonID         string
+	PushEnabled      bool
+	LocalOnlyMonitor bool
+	AutoAdmit        bool
 }
 
 // RuntimeTarget is the connection state the bootstrap needs after applying
@@ -39,6 +40,7 @@ func (e *Engine) ConfigureRuntime(config RuntimeConfig) RuntimeTarget {
 		e.Identity.DaemonID = config.DaemonID
 	}
 	e.PushEnabled = config.PushEnabled
+	e.LocalOnlyMonitor = config.LocalOnlyMonitor
 	e.AutoAdmit = config.AutoAdmit
 
 	return RuntimeTarget{RelayURL: e.RelayURL, DaemonID: e.DaemonID}

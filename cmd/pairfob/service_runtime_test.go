@@ -231,3 +231,15 @@ func TestServicePersistsCoreRuntimeFromAutoDetection(t *testing.T) {
 		t.Fatal("core service retained HERDR_BIN")
 	}
 }
+
+func TestServicePreservesMonitorRemoteSetting(t *testing.T) {
+	t.Setenv("PAIRFOB_MONITOR_REMOTE", "0")
+	plist := launchdPlist("/tmp/pairfob", "/tmp/pairfob.log", "/tmp")
+	unit := systemdUnitFile("/tmp/pairfob", "/tmp/pairfob.log", "/tmp")
+	if !strings.Contains(plist, "<key>PAIRFOB_MONITOR_REMOTE</key>\n    <string>0</string>") {
+		t.Fatalf("launchd plist lost PAIRFOB_MONITOR_REMOTE=0:\n%s", plist)
+	}
+	if !strings.Contains(unit, "Environment=PAIRFOB_MONITOR_REMOTE="+systemdEnvironmentValue("0")+"\n") {
+		t.Fatalf("systemd unit lost PAIRFOB_MONITOR_REMOTE=0:\n%s", unit)
+	}
+}
