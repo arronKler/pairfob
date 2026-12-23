@@ -18,3 +18,5 @@ func saveLocalAgentBinding(string, localAgentBinding) error {
 func coreProcessBirth(int, int) (string, error) {
 	return "", errors.New("core process verification unavailable")
 }
+
+func bindCoreClaudeSessions(context.Context, string, []coreTerminal) {}

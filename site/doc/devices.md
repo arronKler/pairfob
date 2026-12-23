@@ -97,19 +97,17 @@ Or set `PAIRFOB_RUNTIME=core` (or `herdr`) for a foreground `pairfob run`.
 the absolute `PAIRFOB_HC` in the login service, so the computer keeps the
 runtime you chose.
 
-For Chat in a manually launched Claude Code session, install the hooks once
-on the computer, then start Claude or resume an existing conversation.
+Start Claude Code as usual with `hc run --bg claude`. On the phone, open
+the session and choose **… → Chat**. When Claude Code publishes a local
+record for the running process, Pairfob recognizes even an existing session
+without hooks or a restart. Claude and the Pairfob service must use the same
+Claude profile.
 
-```sh
-pairfob agent-observation claude
-hc run --bg claude
-```
-
-Pairfob adds session hooks to Claude's `settings.json` alongside existing
-hooks. When you launch the `claude` template from Pairfob, this step is
-automatic. Keep hooks enabled and use the same Claude profile for Claude and
-the Pairfob service. On the phone, open the session and choose **… → Chat**.
-A terminal on another machine needs Pairfob on that machine to read its chat.
+For older versions without process records, Pairfob automatically prepares
+compatibility hooks when launching the `claude` template. For a manually
+started session on an older version, run `pairfob agent-observation claude`
+once, then resume the conversation. A terminal on another machine needs
+Pairfob on that machine to read its chat.
 
 ## Machines Herdr reaches over SSH
 

@@ -47,10 +47,19 @@ recent modification time, a terminal's printed ID, or a client-supplied path.
 
 ### Claude Code in herdr-core
 
-On Linux and macOS, run `pairfob agent-observation claude` before launching
-Claude manually with `hc run --bg claude`. Restart or resume an existing CLI
-so Claude loads the hooks. Pairfob also prepares these hooks when launching
-the local `claude` template. The Herdr TUI keeps its native integration.
+On Linux and macOS, start Claude as usual with `hc run --bg claude`.
+Pairfob can also recognize sessions that predate daemon startup. It reads
+`sessions/<pid>.json` under the Claude profile on each snapshot. Only an
+interactive CLI record matching the local PID domain, live process start and
+terminal lifetime qualifies. A foreground `sh -c` wrapper must have exactly
+one matching direct child in the same process group. Session changes such as
+`/clear` replace the ID without a restart. No settings change is needed to
+observe these manually launched sessions.
+
+Older CLIs without live records can use hooks. Pairfob prepares them when
+launching the local `claude` template. For manual launches with these CLIs,
+run `pairfob agent-observation claude` once, then start or resume Claude.
+The Herdr TUI keeps its native integration.
 
 The managed `SessionStart` and `SessionEnd` commands use the terminal ID and
 socket inherited from hc. Pairfob checks the hook's ancestry against the

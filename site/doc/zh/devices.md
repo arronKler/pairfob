@@ -88,14 +88,9 @@ curl -fsSL https://pairfob.com/install.sh | sh -s -- --runtime core
 
 也可以显式设置 `PAIRFOB_RUNTIME=core`（或 `herdr`）后在前台运行 `pairfob run`。`pairfob runtime` 显示当前选择。安装脚本会把 `PAIRFOB_RUNTIME` 和 `PAIRFOB_HC` 的绝对路径写进登录服务，登录后仍是同一套运行时。
 
-若要在手机上查看手动启动的 Claude Code 对话，请先在电脑上安装一次钩子，再启动 Claude 或恢复已有会话。
+像平时一样用 `hc run --bg claude` 启动 Claude Code。在手机上打开会话，选择 **… → 对话**。只要 Claude Code 提供本机进程对应的会话记录，Pairfob 就能直接识别已经打开的对话，无需安装钩子或重启 Claude。请让 Claude 和 Pairfob 服务使用同一个 Claude 配置目录。
 
-```sh
-pairfob agent-observation claude
-hc run --bg claude
-```
-
-Pairfob 会在 Claude 的 `settings.json` 里添加会话钩子，保留已有钩子。从 Pairfob 启动 `claude` 模板时会自动完成这一步。请保持钩子开启，并让 Claude 和 Pairfob 服务使用同一个 Claude 配置目录。在手机上打开会话，选择 **… → 对话**。要查看远端机器上的记录，请在那台机器上运行 Pairfob。
+如果旧版 Claude Code 没有提供这份记录，从 Pairfob 启动 `claude` 模板时会自动配置兼容钩子。手动启动的旧版会话可用 [兼容命令](/zh/cli) `pairfob agent-observation claude` 安装一次钩子，再恢复会话。要查看远端机器上的记录，请在那台机器上运行 Pairfob。
 
 ## Herdr 通过 SSH 连接的机器
 

@@ -43,9 +43,7 @@ func (c *Core) coreSnapshot(ctx context.Context) (View, error) {
 		return nil, c.endCall(conn, "snapshot", err, false, false)
 	}
 	if coreClaudeSupported(hello) {
-		for i := range terminals {
-			terminals[i].session = coreClaudeSession(ctx, hello.CoreID, terminals[i])
-		}
+		bindCoreClaudeSessions(ctx, hello.CoreID, terminals)
 	}
 	return SnapshotView{Snapshot: projectCoreSnapshot(hello, terminals, time.Now().Unix())}, nil
 }

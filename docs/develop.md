@@ -71,9 +71,9 @@ Pairfob reads a pane through one of two terminal runtimes:
   runtime with tabs, splits, worktrees and layout control.
 - `herdr-core` is the `hc connect` client. One terminal is one pane, status
   comes from OSC 7501, and only terminals started through `hc` are visible to
-  the phone. Local Claude Code chat uses the
-  [Pairfob session hook](agent-observation-adapters.md#claude-code-in-herdr-core)
-  on Linux and macOS. Other core terminals retain their terminal views.
+  the phone. On Linux and macOS, Pairfob recognizes
+  [local Claude Code conversations](agent-observation-adapters.md#claude-code-in-herdr-core)
+  by their live process records. Other core terminals retain their terminal views.
 
 `PAIRFOB_RUNTIME=herdr|core` chooses one explicitly. Unset or `auto` uses Herdr
 when its binary or configured socket exists, otherwise a runnable `hc`; Herdr

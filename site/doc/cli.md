@@ -43,7 +43,7 @@ On macOS 13 or later, `pairfob desktop setup|enable|enable-control|standby-on|st
 
 `pairfob agent-observation gemini|cline|amp|maki|cmd` installs local session title and progress hooks/mods so sessions started manually outside Pairfob also appear with live Chat observation.
 
-`pairfob agent-observation claude` installs Chat hooks for [local Claude Code sessions in herdr-core](/devices#terminal-runtime). Restart or resume Claude Code after installation.
+Pairfob recognizes [local Claude Code sessions in herdr-core](/devices#terminal-runtime) automatically. Use `pairfob agent-observation claude` only for manually launched versions that lack live process records. Restart or resume Claude Code after installing these compatibility hooks.
 
 ## Quota and Keychain
 

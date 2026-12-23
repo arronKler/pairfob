@@ -139,9 +139,8 @@ func coreClaudeForeground(ctx context.Context, conn coreTransport, terminal stri
 
 // Revalidate against terminal.list on every snapshot, including after a
 // daemon restart. An exited or replaced process invalidates even a missed end.
-func coreClaudeSession(ctx context.Context, coreID string, t coreTerminal) *AgentSessionRef {
-	leader, shell := coreClaudeJob(t)
-	if leader == 0 || ctx.Err() != nil {
+func hookClaudeSession(ctx context.Context, coreID string, t coreTerminal, leader int, shell bool) *AgentSessionRef {
+	if ctx.Err() != nil {
 		return nil
 	}
 	path, err := coreClaudePath(coreID, t)
@@ -160,5 +159,9 @@ func coreClaudeSession(ctx context.Context, coreID string, t coreTerminal) *Agen
 	if err != nil || record.Birth != birth {
 		return nil
 	}
-	return &AgentSessionRef{Source: "pairfob:claude", Agent: "claude", Kind: "id", Value: record.SessionID}
+	return claudeSessionRef(record.SessionID)
+}
+
+func claudeSessionRef(id string) *AgentSessionRef {
+	return &AgentSessionRef{Source: "pairfob:claude", Agent: "claude", Kind: "id", Value: id}
 }
