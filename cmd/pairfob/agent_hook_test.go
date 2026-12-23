@@ -56,3 +56,28 @@ func TestCommandCodeHookCarriesOnlyLocalObservation(t *testing.T) {
 		t.Fatal("oversized event accepted")
 	}
 }
+
+func TestClaudeCoreHookEvents(t *testing.T) {
+	for _, source := range []string{"startup", "resume", "clear", "compact", "fork"} {
+		input := `{"hook_event_name":"SessionStart","source":"` + source + `","session_id":"private-session","transcript_path":"/untrusted","agent_type":"reviewer"}`
+		got, err := parseAgentHook([]string{"claude"}, strings.NewReader(input))
+		if err != nil || got.SessionID != "private-session" || got.Sequence <= 0 || got.Clear || got.Agent != "claude" {
+			t.Fatalf("source %s: %+v %v", source, got, err)
+		}
+	}
+	end, err := parseAgentHook([]string{"claude"}, strings.NewReader(`{"hook_event_name":"SessionEnd","session_id":"private-session"}`))
+	if err != nil || !end.Clear || end.SessionID != "private-session" {
+		t.Fatalf("end %+v %v", end, err)
+	}
+	for _, input := range []string{
+		`{"hook_event_name":"SessionStart","session_id":"private-session","source":"startup","agent_id":"child"}`,
+		`{"hook_event_name":"SessionStart","session_id":"private-session","source":"unknown"}`,
+		`{"hook_event_name":"SessionEnd","session_id":"private-session","parent_agent_id":"parent"}`,
+		`{"hook_event_name":"SubagentStop","session_id":"private-session"}`,
+		`{"hook_event_name":"SessionStart","source":"resume","transcript_path":"/some/file"}`,
+	} {
+		if _, err := parseAgentHook([]string{"claude"}, strings.NewReader(input)); err == nil {
+			t.Fatalf("accepted %s", input)
+		}
+	}
+}

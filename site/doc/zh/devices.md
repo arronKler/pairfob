@@ -78,7 +78,7 @@ pairfob forget 1
 
 ## 终端运行时
 
-Pairfob 可以通过 Herdr TUI 或 `herdr-core`（`hc`）读取终端。Herdr 是默认值，支持标签页、分屏、worktree 和对话记录。core 里一个终端就是一个 pane，状态来自 OSC 7501，手机上只显示用 `hc` 启动的终端；它没有标签页、分屏、worktree、布局操作，也没有对话记录。
+Pairfob 可以通过 Herdr TUI 或 `herdr-core`（`hc`）读取终端。Herdr 是默认值，支持标签页、分屏、worktree 和对话记录。core 里一个终端就是一个 pane，状态来自 OSC 7501，手机上只显示用 `hc` 启动的终端；在 Linux 和 macOS 上，本机的 Claude Code 会话支持对话记录。标签页、分屏、worktree 和布局操作需要使用 Herdr。
 
 为 herdr-core 安装 Pairfob（需要先安装好 `hc`）：
 
@@ -86,7 +86,16 @@ Pairfob 可以通过 Herdr TUI 或 `herdr-core`（`hc`）读取终端。Herdr �
 curl -fsSL https://pairfob.com/install.sh | sh -s -- --runtime core
 ```
 
-也可以显式设置 `PAIRFOB_RUNTIME=core`（或 `herdr`）后在前台运行 `pairfob run`。`pairfob runtime` 显示当前选择。安装脚本会把 `PAIRFOB_RUNTIME` 和 `PAIRFOB_HC` 的绝对路径写进登录服务，登录后仍是同一套运行时。用 `hc run --bg claude` 启动的终端会出现在手机上。
+也可以显式设置 `PAIRFOB_RUNTIME=core`（或 `herdr`）后在前台运行 `pairfob run`。`pairfob runtime` 显示当前选择。安装脚本会把 `PAIRFOB_RUNTIME` 和 `PAIRFOB_HC` 的绝对路径写进登录服务，登录后仍是同一套运行时。
+
+若要在手机上查看手动启动的 Claude Code 对话，请先在电脑上安装一次钩子，再启动 Claude 或恢复已有会话。
+
+```sh
+pairfob agent-observation claude
+hc run --bg claude
+```
+
+Pairfob 会在 Claude 的 `settings.json` 里添加会话钩子，保留已有钩子。从 Pairfob 启动 `claude` 模板时会自动完成这一步。请保持钩子开启，并让 Claude 和 Pairfob 服务使用同一个 Claude 配置目录。在手机上打开会话，选择 **… → 对话**。要查看远端机器上的记录，请在那台机器上运行 Pairfob。
 
 ## Herdr 通过 SSH 连接的机器
 

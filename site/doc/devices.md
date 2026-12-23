@@ -82,8 +82,9 @@ A computer that is asleep or offline stays on the list. Pairfob does not delete 
 Pairfob can read terminals through the Herdr TUI or through `herdr-core`
 (`hc`). Herdr is the default and has tabs, splits, worktrees and transcript
 chat. The core keeps one terminal per pane, takes status from OSC 7501, and only
-shows terminals started with `hc`; it has no tabs, splits, worktrees, layout
-controls or transcript chat.
+shows terminals started with `hc`. It supports Chat for local Claude Code
+sessions on Linux and macOS. Tabs, splits, worktrees and layout controls
+require Herdr.
 
 Install Pairfob for herdr-core (`hc` must already be installed):
 
@@ -94,7 +95,21 @@ curl -fsSL https://pairfob.com/install.sh | sh -s -- --runtime core
 Or set `PAIRFOB_RUNTIME=core` (or `herdr`) for a foreground `pairfob run`.
 `pairfob runtime` shows the selection. The installer saves `PAIRFOB_RUNTIME` and
 the absolute `PAIRFOB_HC` in the login service, so the computer keeps the
-runtime you chose. Start a terminal the phone can see with `hc run --bg claude`.
+runtime you chose.
+
+For Chat in a manually launched Claude Code session, install the hooks once
+on the computer, then start Claude or resume an existing conversation.
+
+```sh
+pairfob agent-observation claude
+hc run --bg claude
+```
+
+Pairfob adds session hooks to Claude's `settings.json` alongside existing
+hooks. When you launch the `claude` template from Pairfob, this step is
+automatic. Keep hooks enabled and use the same Claude profile for Claude and
+the Pairfob service. On the phone, open the session and choose **… → Chat**.
+A terminal on another machine needs Pairfob on that machine to read its chat.
 
 ## Machines Herdr reaches over SSH
 

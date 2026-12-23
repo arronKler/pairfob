@@ -45,6 +45,14 @@ func validQuotaWindow(w QuotaWindow) bool {
 // ClaudeQuotaPath is shared with the statusline collector. No credentials,
 // prompts, cwd, or transcript content are persisted here.
 func ClaudeQuotaPath() (string, error) {
+	dir, err := claudeConfigDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "pairfob-quota.json"), nil
+}
+
+func claudeConfigDir() (string, error) {
 	dir := os.Getenv("CLAUDE_CONFIG_DIR")
 	if dir == "" {
 		home, err := os.UserHomeDir()
@@ -53,7 +61,7 @@ func ClaudeQuotaPath() (string, error) {
 		}
 		dir = filepath.Join(home, ".claude")
 	}
-	return filepath.Join(dir, "pairfob-quota.json"), nil
+	return dir, nil
 }
 
 func readClaudeQuota(now time.Time) AgentQuota {

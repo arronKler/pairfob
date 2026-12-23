@@ -16,6 +16,23 @@ import (
 // Agent hooks are advisory: no output, no injected context, and no propagation
 // of a reporting failure into the agent's permissions or turn result.
 func agentHook(args []string, input io.Reader) error {
+	if len(args) == 2 && args[0] == "claude" {
+		terminal := os.Getenv("HC_TERMINAL_ID")
+		socket := os.Getenv("HC_TERMINAL_SOCKET")
+		if terminal == "" || !filepath.IsAbs(socket) || !filepath.IsAbs(args[1]) {
+			return nil
+		}
+		report, err := parseAgentHook(args[:1], input)
+		if err != nil {
+			return nil
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		core := runtime.NewCore(args[1])
+		defer core.Close()
+		_ = core.ReportClaudeBinding(ctx, terminal, report)
+		return nil
+	}
 	if os.Getenv("HERDR_ENV") != "1" {
 		return nil
 	}
@@ -66,7 +83,7 @@ func parseAgentHook(args []string, input io.Reader) (runtime.AgentBindingReport,
 		report.Sequence, report.Clear = seq, args[3] == "clear"
 		return report, err
 	}
-	if len(args) != 1 || (report.Agent != "gemini" && report.Agent != "cline") {
+	if len(args) != 1 || (report.Agent != "gemini" && report.Agent != "cline" && report.Agent != "claude") {
 		return report, errors.New("unknown hook")
 	}
 	data, err := io.ReadAll(io.LimitReader(input, (1<<20)+1))
@@ -85,6 +102,26 @@ func parseAgentHook(args []string, input io.Reader) (runtime.AgentBindingReport,
 	}
 	if json.Unmarshal(data, &event) != nil {
 		return report, errors.New("invalid hook input")
+	}
+	if report.Agent == "claude" {
+		if event.AgentID != "" || event.ParentAgentID != nil || event.SessionID == "" {
+			return report, errors.New("not a main Claude session")
+		}
+		switch event.Event {
+		case "SessionStart":
+			switch event.Source {
+			case "startup", "resume", "clear", "compact", "fork":
+			default:
+				return report, errors.New("unknown Claude session source")
+			}
+		case "SessionEnd":
+			report.Clear = true
+		default:
+			return report, errors.New("unrelated Claude hook")
+		}
+		// Claude does not timestamp these events. Stamp before any hc calls.
+		report.SessionID, report.Sequence = event.SessionID, time.Now().UnixNano()
+		return report, nil
 	}
 	at, err := time.Parse(time.RFC3339Nano, event.Timestamp)
 	if err != nil {
@@ -117,7 +154,7 @@ func parseAgentHook(args []string, input io.Reader) (runtime.AgentBindingReport,
 
 func installAgentObservation(args []string) error {
 	if len(args) != 1 {
-		return errors.New("usage: pairfob agent-observation gemini|cline|amp|maki|cmd")
+		return errors.New("usage: pairfob agent-observation claude|gemini|cline|amp|maki|cmd")
 	}
 	binary, err := os.Executable()
 	if err != nil {

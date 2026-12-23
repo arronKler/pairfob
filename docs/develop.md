@@ -68,12 +68,12 @@ pair the browser. If a previous copy is still recorded under `.dev/*.pid`, run
 Pairfob reads a pane through one of two terminal runtimes:
 
 - `herdr` is the Herdr TUI and its Unix socket. It is the default and the only
-  runtime with tabs, splits, worktrees, layout control and agent transcript
-  chat.
+  runtime with tabs, splits, worktrees and layout control.
 - `herdr-core` is the `hc connect` client. One terminal is one pane, status
   comes from OSC 7501, and only terminals started through `hc` are visible to
-  the phone. It has no tabs, splits, worktrees, layout commands or transcript
-  chat.
+  the phone. Local Claude Code chat uses the
+  [Pairfob session hook](agent-observation-adapters.md#claude-code-in-herdr-core)
+  on Linux and macOS. Other core terminals retain their terminal views.
 
 `PAIRFOB_RUNTIME=herdr|core` chooses one explicitly. Unset or `auto` uses Herdr
 when its binary or configured socket exists, otherwise a runnable `hc`; Herdr

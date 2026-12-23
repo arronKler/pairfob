@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"errors"
+	"log"
 	"path/filepath"
 	"strings"
 	"unicode/utf8"
@@ -270,6 +271,13 @@ func (c *Core) coreCreateConversation(ctx context.Context, conn coreTransport, h
 	}
 	if err := coreRequireMethod(hello, operation, "terminal.run"); err != nil {
 		return notApplied(operationID, err)
+	}
+	if command.AgentKind == "claude" && c.hookBinary != "" && coreClaudeSupported(hello) {
+		if err := installCoreClaudeHook(c.hookBinary, c.command); err != nil {
+			// Observation is optional. A disabled hook or read-only profile
+			// must not prevent the user from opening a terminal.
+			log.Printf("Claude chat hook unavailable, continuing terminal launch: %v", err)
+		}
 	}
 	var run coreRunResult
 	if err := conn.Call(ctx, "terminal.run", params, &run); err != nil {

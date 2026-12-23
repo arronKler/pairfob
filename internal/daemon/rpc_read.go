@@ -50,8 +50,7 @@ func (e *Engine) rpcGetConfig(s *sess, id string, params json.RawMessage) {
 		"split_pane":             descriptor.Supports(runtime.FeatureSplitPane),
 		"prompt_agent":           descriptor.Supports(runtime.FeaturePromptAgent),
 		"agent_inspect":          descriptor.Supports(runtime.FeatureAgentInspect),
-		// history: agent chat needs a pane bound to a readable transcript, not
-		// merely a readable pane, so a terminal-core pane cannot advertise it.
+		// The runtime can bind sessions. Each pane still needs a readable transcript.
 		"history":         describeErr == nil && descriptor.Supports(runtime.FeatureTranscript),
 		"list_worktrees":  descriptor.Supports(runtime.FeatureWorktreeList),
 		"list_sessions":   e.sessionsListable(),

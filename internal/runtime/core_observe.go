@@ -17,7 +17,7 @@ func (c *Core) Observe(ctx context.Context, session SessionRef, query Query) (Vi
 	case PaneReadQuery:
 		return c.coreReadPane(ctx, value)
 	case HistoryQuery:
-		return nil, unsupported("history", "the terminal core has no transcript history")
+		return nil, unsupported("history", "history is served by the daemon journal")
 	default:
 		return nil, unsupported("observe", "unknown runtime query")
 	}
@@ -41,6 +41,11 @@ func (c *Core) coreSnapshot(ctx context.Context) (View, error) {
 	terminals, err := coreLiveTerminals(*list.Terminals)
 	if err != nil {
 		return nil, c.endCall(conn, "snapshot", err, false, false)
+	}
+	if coreClaudeSupported(hello) {
+		for i := range terminals {
+			terminals[i].session = coreClaudeSession(ctx, hello.CoreID, terminals[i])
+		}
 	}
 	return SnapshotView{Snapshot: projectCoreSnapshot(hello, terminals, time.Now().Unix())}, nil
 }

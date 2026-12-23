@@ -332,17 +332,19 @@ export function visibleItems(): AgentTraceItem[] {
 }
 
 /**
- * Agents every daemon reads (internal/journal), so their chat opens even before a new session has written
- * a transcript. Cursor, Hermes, opencode and Prime Agent are read only by daemons that know them and open
- * on historyAvailable alone.
+ * These readers can open before the first transcript write. A terminal
+ * reporting only an app name (e.g. an unbound hc pane) has no agent identity.
+ * Older snapshots and create hints carry neither identity field.
  */
 const CHAT_AGENT_KINDS = new Set(["claude", "codex", "grok", "pi"]);
 
 export function canEnterAgentChat(
-  agent: { historyAvailable?: boolean; hasAgent?: boolean; agent?: string } | null | undefined = selectedAgent(),
+  agent: { historyAvailable?: boolean; hasAgent?: boolean; agent?: string; terminalId?: string; agentInstanceId?: string } | null | undefined = selectedAgent(),
 ): boolean {
-  return Boolean(agent && capabilityEnabled("history")
-    && (agent.historyAvailable || (agent.hasAgent && CHAT_AGENT_KINDS.has(agent.agent ?? ""))));
+  if (!agent || !capabilityEnabled("history")) return false;
+  if (agent.historyAvailable) return true;
+  if (agent.terminalId && !agent.agentInstanceId) return false;
+  return Boolean(agent.hasAgent && CHAT_AGENT_KINDS.has(agent.agent ?? ""));
 }
 
 export function canSend(agent = selectedAgent()): boolean {

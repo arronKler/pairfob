@@ -232,11 +232,41 @@ func withoutClaudeTeammateWrapper(text string) (string, bool) {
 	return text, dropped
 }
 
+// Launchers put their own context before the typed prompt. Only consume
+// complete leading blocks. Generic context/user_message tags have meaning
+// only inside a browser envelope, never in an ordinary typed message.
+func claudeLauncherPrompt(text string) string {
+	for {
+		rest, ok := withoutLeadingBlock(text, []string{"orchestrator_handoff", "aona_context", "sidebar_context"})
+		if !ok {
+			break
+		}
+		text = strings.TrimSpace(rest)
+	}
+	rest, ok := withoutLeadingBlock(text, []string{"browser_state"})
+	if !ok {
+		return text
+	}
+	for {
+		after, ok := withoutLeadingBlock(rest, []string{"context"})
+		if !ok {
+			break
+		}
+		rest = after
+	}
+	if prompt, ok := leadingTaggedBody(rest, "user_message"); ok {
+		after, _ := withoutLeadingBlock(rest, []string{"user_message"})
+		return strings.TrimSpace(prompt + after)
+	}
+	return strings.TrimSpace(rest)
+}
+
 // claudeUserEvent classifies one Claude Code user text as a typed prompt, a
 // slash or shell command in its typed form, or the interrupt notice Claude
 // Code records in place of a prompt. ok is false when nothing user-facing
 // remains after injected context is dropped.
 func claudeUserEvent(text string) (Event, bool) {
+	text = claudeLauncherPrompt(text)
 	// Claude Code writes a command as a record made only of these tags; the
 	// same tags inside a typed prompt are the user's text.
 	if startsWithTag(text, "command-name", "command-message", "command-args") {

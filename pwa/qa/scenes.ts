@@ -153,6 +153,8 @@ export const scenes: FixtureScene[] = [
   { name: "workspace-diff-long", description: "A diff deep in a long file: five-digit numbers and lines wider than a phone" },
   { name: "workspace-error", description: "Workspace read failure" },
   { name: "guided", description: "Guided ANSI terminal and collapsed keys" },
+  { name: "guided-core-claude", description: "Local hc terminal with a bound Claude conversation" },
+  { name: "guided-core-unbound", description: "hc terminal reporting an app without a transcript binding" },
   { name: "guided-draft", description: "Unsent compose draft" },
   { name: "guided-ime", description: "Focused compose with active composition and selection" },
   { name: "guided-expanded", description: "Expanded terminal key pad" },
@@ -653,6 +655,15 @@ export async function applyScene(name: string, session: FixtureSession): Promise
   }
   if (name.startsWith("guided") || name === "desktop-guided") {
     guidedPane();
+    if (name === "guided-core-claude" || name === "guided-core-unbound") {
+      const bound = name === "guided-core-claude";
+      const snapshot = focusedSnapshot("idle", bound ? "claude" : "codex");
+      const pane = snapshot.panes!.find((entry) => entry.pane_id === data.PANE)!;
+      pane.terminal_id = "t1";
+      pane.history_available = bound;
+      if (bound) pane.agent_instance_id = "a".repeat(64);
+      replaceAgentsFromSnapshot(snapshot);
+    }
     setComposeDraft(name === "guided-draft" ? "Review the changes and explain the next step." : name === "guided-ime" ? "正在编辑的文字" : "");
     setKeysExpanded(name === "guided-expanded" || name === "guided-slash" || name === "guided-live-expanded");
     setComposeLive(name.startsWith("guided-live"));

@@ -469,3 +469,25 @@ func TestClaudeTeammateMessageStaysOutOfChat(t *testing.T) {
 	}
 	assertNoInjected(t, history)
 }
+
+func TestClaudeLauncherContextKeepsOnlyPrompt(t *testing.T) {
+	for _, tc := range []struct{ raw, want string }{
+		{"<aona_context>private context</aona_context>", ""},
+		{"<sidebar_context>private context</sidebar_context>", ""},
+		{"<orchestrator_handoff>private context</orchestrator_handoff>\nactual question", "actual question"},
+		{"<browser_state>tabs</browser_state>\n<context>metadata</context><context>another</context>\n<user_message>read this</user_message>", "read this"},
+		{"<aona_context>unclosed", "<aona_context>unclosed"},
+		{"Explain <browser_state>tabs</browser_state>", "Explain <browser_state>tabs</browser_state>"},
+		{"<context>mine</context><user_message>typed</user_message>", "<context>mine</context><user_message>typed</user_message>"},
+	} {
+		line, _ := json.Marshal(claudeUser(tc.raw, nil))
+		message, ok := parseClaude(line)
+		events := parseClaudeTrace(line)
+		if ok != (tc.want != "") || message.Text != tc.want {
+			t.Fatalf("history %q: %+v", tc.raw, message)
+		}
+		if (tc.want == "" && len(events) != 0) || (tc.want != "" && (len(events) != 1 || events[0].Text != tc.want)) {
+			t.Fatalf("trace %q: %+v", tc.raw, events)
+		}
+	}
+}

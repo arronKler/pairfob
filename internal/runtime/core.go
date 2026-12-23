@@ -13,8 +13,9 @@ import (
 // inside this adapter; callers only see descriptors, snapshots, views and
 // receipts. Named core sessions are not part of this unit.
 type Core struct {
-	command string
-	dial    coreDial
+	command    string
+	dial       coreDial
+	hookBinary string // Set only for the daemon, never by read-only clients.
 
 	opMu sync.Mutex
 
@@ -123,7 +124,7 @@ func (c *Core) Describe(ctx context.Context, session SessionRef) (Descriptor, er
 	} else {
 		descriptor.AgentKinds = coreAgentKinds(templates)
 	}
-	descriptor.Capabilities = coreCapabilities(hello.Methods)
+	descriptor.Capabilities = coreCapabilities(hello)
 	return descriptor, nil
 }
 

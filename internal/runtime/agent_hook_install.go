@@ -25,6 +25,9 @@ const hookMarker = "Pairfob session observation: managed file."
 // belonging to the user are preserved; an incompatible configuration is an
 // explicit error instead of silently replacing their hooks or permissions.
 func InstallAgentObservation(agent, binary string) error {
+	if agent == "claude" {
+		return installCoreClaudeHook(binary, DefaultHC())
+	}
 	if !localBindingAgent(agent) {
 		return errors.New("unsupported observation agent")
 	}
@@ -141,6 +144,14 @@ func shellQuoteHook(value string) string {
 }
 
 func installGeminiHook(path, binary string) error {
+	return installSettingsHooks(path, "Gemini", []string{"SessionStart", "BeforeAgent", "SessionEnd"}, map[string]any{
+		"name": "pairfob-session-observation", "type": "command", "command": shellQuoteHook(binary) + " agent-hook gemini", "timeout": 4000,
+	})
+}
+
+// Claude and Gemini both group hooks by event. Only replace a dedicated
+// Pairfob group. Mixed groups and user-owned commands retain their order.
+func installSettingsHooks(path, provider string, events []string, managed map[string]any) error {
 	before, mode, err := hookFile(path)
 	if err != nil {
 		return err
@@ -150,47 +161,52 @@ func installGeminiHook(path, binary string) error {
 		decoder := json.NewDecoder(bytes.NewReader(before))
 		decoder.UseNumber()
 		if err := decoder.Decode(&settings); err != nil || settings == nil {
-			return errors.New("Gemini settings must be a JSON object")
+			return fmt.Errorf("%s settings must be a JSON object", provider)
 		}
 		var extra any
 		if decoder.Decode(&extra) != io.EOF {
-			return errors.New("Gemini settings contain trailing data")
+			return fmt.Errorf("%s settings contain trailing data", provider)
 		}
 	}
-	if config, ok := settings["hooksConfig"].(map[string]any); ok && config["enabled"] == false {
+	if config, ok := settings["hooksConfig"].(map[string]any); provider == "Gemini" && ok && config["enabled"] == false {
 		return errors.New("Gemini hooks are disabled in settings")
+	}
+	if provider == "Claude" && settings["disableAllHooks"] == true {
+		return errors.New("Claude hooks are disabled in settings")
 	}
 	hooks, ok := settings["hooks"].(map[string]any)
 	if !ok {
 		if settings["hooks"] != nil {
-			return errors.New("unsupported Gemini hooks configuration")
+			return fmt.Errorf("unsupported %s hooks configuration", provider)
 		}
 		hooks = map[string]any{}
 		settings["hooks"] = hooks
 	}
-	for _, event := range []string{"SessionStart", "BeforeAgent", "SessionEnd"} {
+	for _, event := range events {
 		entries, ok := hooks[event].([]any)
 		if hooks[event] != nil && !ok {
-			return errors.New("unsupported Gemini hook event configuration")
+			return fmt.Errorf("unsupported %s hook event configuration", provider)
 		}
 		kept := make([]any, 0, len(entries)+1)
 		for _, entry := range entries {
 			group, ok := entry.(map[string]any)
 			if !ok {
-				return errors.New("invalid Gemini hook group")
+				return fmt.Errorf("invalid %s hook group", provider)
 			}
 			// Only our complete dedicated group is replaced. Other commands,
 			// including commands in mixed groups, are left untouched.
 			commands, _ := group["hooks"].([]any)
 			if len(commands) == 1 {
 				command, _ := commands[0].(map[string]any)
-				if command["name"] == "pairfob-session-observation" {
+				text, _ := command["command"].(string)
+				if (provider == "Gemini" && command["name"] == "pairfob-session-observation") ||
+					(provider == "Claude" && command["type"] == "command" && strings.HasSuffix(text, claudeHookMarker)) {
 					continue
 				}
 			}
 			kept = append(kept, entry)
 		}
-		hooks[event] = append(kept, map[string]any{"matcher": "*", "hooks": []any{map[string]any{"name": "pairfob-session-observation", "type": "command", "command": shellQuoteHook(binary) + " agent-hook gemini", "timeout": 4000}}})
+		hooks[event] = append(kept, map[string]any{"matcher": "*", "hooks": []any{managed}})
 	}
 	after, err := json.MarshalIndent(settings, "", "  ")
 	if err != nil {

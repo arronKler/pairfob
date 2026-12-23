@@ -43,6 +43,8 @@ pairfob help
 
 `pairfob agent-observation gemini|cline|amp|maki|cmd` 为手动启动的 Agent 安装本机标题和进度钩子/插件，使 Pairfob 之外打开的对应会话也能获得实时对话观测。
 
+`pairfob agent-observation claude` 为 [herdr-core 里的本机 Claude Code 会话](/zh/devices#终端运行时) 安装对话记录钩子。安装后重新启动 Claude Code 或恢复已有会话。
+
 ## 额度和钥匙串
 
 `pairfob quota list` 查询一次已启用的订阅额度。macOS 上，

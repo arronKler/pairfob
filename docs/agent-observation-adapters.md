@@ -45,6 +45,28 @@ Amp and Maki as state-only. Pairfob supplies local hook/plugin bindings for
 these four on macOS and Linux, described below. Never infer a binding from cwd,
 recent modification time, a terminal's printed ID, or a client-supplied path.
 
+### Claude Code in herdr-core
+
+On Linux and macOS, run `pairfob agent-observation claude` before launching
+Claude manually with `hc run --bg claude`. Restart or resume an existing CLI
+so Claude loads the hooks. Pairfob also prepares these hooks when launching
+the local `claude` template. The Herdr TUI keeps its native integration.
+
+The managed `SessionStart` and `SessionEnd` commands use the terminal ID and
+socket inherited from hc. Pairfob checks the hook's ancestry against the
+foreground Claude process returned by `terminal.get`. It keeps the session
+ID in a private file scoped to the Claude profile, core ID, terminal address
+and creation time. Each snapshot checks the live foreground PID and its start
+time. Only the daemon resolves the ID to a unique JSONL file under the
+configured Claude projects directory. A remote terminal, a label or a path
+in hook input cannot select a transcript.
+
+To test the phone RPCs on a scratch core, send a unique phrase to a bound
+Claude terminal. Set `PAIRFOB_CORE_LIVE=1`, `PAIRFOB_CORE_CLAUDE_PANE` to
+the local address and `PAIRFOB_CORE_CLAUDE_TEXT` to the phrase, then run
+`go test ./internal/daemon -run '^TestCoreClaudeLiveChat$' -count=1`.
+This exercises the real runtime with the in-process relay and Go phone client.
+
 ### Local session bindings
 
 When Pairfob starts Gemini, Cline, Amp or Maki, it prepares an additive local

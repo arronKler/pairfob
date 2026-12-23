@@ -47,3 +47,30 @@ func TestLocalBindingReadsNativeTitleAndProgress(t *testing.T) {
 		}
 	}
 }
+
+func TestLocalClaudeBindingUsesOnlyUniqueProjectID(t *testing.T) {
+	root := t.TempDir()
+	reader := &Reader{ClaudeRoot: root}
+	ref := Ref{Source: "pairfob:claude", Agent: "claude", Kind: "id", Value: "local-claude-session"}
+	path := filepath.Join(root, "projects", "first", ref.Value+".jsonl")
+	message := map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": "local Claude history"}}
+	writeLines(t, path, message)
+	page, err := reader.Read(ref, nil, 20)
+	if err != nil || len(page.Messages) != 1 || page.Messages[0].Text != "local Claude history" {
+		t.Fatalf("history: %+v, %v", page, err)
+	}
+	for _, bad := range []Ref{
+		{Source: ref.Source, Agent: "claude", Kind: "path", Value: path},
+		{Source: ref.Source, Agent: "claude", Kind: "id", Value: "../local-claude-session"},
+		{Source: "hc:label", Agent: "claude", Kind: "id", Value: ref.Value},
+		{Source: ref.Source, Agent: "codex", Kind: "id", Value: ref.Value},
+	} {
+		if reader.Supports(bad) {
+			t.Fatal("accepted untrusted Claude binding")
+		}
+	}
+	writeLines(t, filepath.Join(root, "projects", "second", ref.Value+".jsonl"), message)
+	if (&Reader{ClaudeRoot: root}).Available(ref) {
+		t.Fatal("accepted ambiguous Claude binding")
+	}
+}

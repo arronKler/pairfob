@@ -123,7 +123,9 @@ func OpenConfigured(devFake, multi bool) (rt Runtime, source string, err error) 
 	case RuntimeKindHerdr:
 		return Open(false, multi)
 	case RuntimeKindCore:
-		return NewCore(selection.Command), selection.Source, nil
+		core := NewCore(selection.Command)
+		core.hookBinary, _ = os.Executable()
+		return core, selection.Source, nil
 	default:
 		return nil, selection.Source, &Fault{
 			Code: CodeInvalid, Operation: "runtime", Outcome: OutcomeNotApplied,

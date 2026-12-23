@@ -556,7 +556,7 @@ func TestCoreProjectionEmpty(t *testing.T) {
 }
 
 func TestCoreCapabilityTable(t *testing.T) {
-	full := coreCapabilities(coreTestMethods())
+	full := coreCapabilities(newFakeCoreTransport().hello)
 	for _, feature := range []Feature{
 		FeatureSnapshot, FeaturePaneRead, FeaturePaneInput, FeatureRename, FeatureClose,
 		FeatureCreateConversation, FeaturePromptAgent,
@@ -579,12 +579,12 @@ func TestCoreCapabilityTable(t *testing.T) {
 		removed []Feature
 		kept    []Feature
 	}{
-		{method: "terminal.list", removed: []Feature{FeatureSnapshot}, kept: []Feature{FeaturePaneRead}},
+		{method: "terminal.list", removed: []Feature{FeatureSnapshot, FeatureTranscript}, kept: []Feature{FeaturePaneRead}},
 		{method: "terminal.read", removed: []Feature{FeaturePaneRead}, kept: []Feature{FeatureSnapshot}},
 		{method: "terminal.keys", removed: []Feature{FeaturePaneInput}, kept: []Feature{FeaturePromptAgent}},
 		{method: "terminal.send", removed: []Feature{FeaturePaneInput, FeaturePromptAgent}, kept: []Feature{FeatureCreateConversation}},
 		{method: "terminal.attach", removed: []Feature{FeaturePaneInput}, kept: []Feature{FeaturePromptAgent}},
-		{method: "terminal.get", removed: []Feature{FeaturePaneInput}, kept: []Feature{FeaturePromptAgent}},
+		{method: "terminal.get", removed: []Feature{FeaturePaneInput, FeatureTranscript}, kept: []Feature{FeaturePromptAgent}},
 		{method: "terminal.label", removed: []Feature{FeatureRename}, kept: []Feature{FeatureClose}},
 		{method: "terminal.kill", removed: []Feature{FeatureClose}, kept: []Feature{FeatureRename}},
 		{method: "terminal.run", removed: []Feature{FeatureCreateConversation}, kept: []Feature{FeaturePromptAgent}},
@@ -592,7 +592,7 @@ func TestCoreCapabilityTable(t *testing.T) {
 		t.Run(test.method, func(t *testing.T) {
 			methods := coreTestMethods()
 			delete(methods, test.method)
-			table := coreCapabilities(methods)
+			table := coreCapabilities(coreHello{Methods: methods, CoreID: "test"})
 			for _, feature := range test.removed {
 				if table[feature].Available {
 					t.Fatalf("%s stayed available without %s", feature, test.method)
@@ -605,7 +605,7 @@ func TestCoreCapabilityTable(t *testing.T) {
 			}
 		})
 	}
-	empty := coreCapabilities(nil)
+	empty := coreCapabilities(coreHello{})
 	for _, feature := range coreAllFeatures {
 		if empty[feature].Available {
 			t.Fatalf("%s available on an empty method set", feature)
