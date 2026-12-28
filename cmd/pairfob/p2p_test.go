@@ -351,6 +351,10 @@ func TestWebRTCAcceptorEnablesICETCPAndClosesListener(t *testing.T) {
 
 	var settings webrtc.SettingEngine
 	settings.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeTCP4, webrtc.NetworkTypeTCP6})
+	// The acceptor advertises candidates on every interface, including IPv6
+	// tunnel and link-local addresses that are not dialable from the test
+	// host. Stay on IPv4 so those dead candidates cannot stall ICE under -race.
+	settings.SetRemoteIPFilter(func(ip net.IP) bool { return ip.To4() != nil })
 	settings.SetICETCPMux(callerMux)
 	caller, err := webrtc.NewAPI(webrtc.WithSettingEngine(settings)).NewPeerConnection(webrtc.Configuration{})
 	if err != nil {
