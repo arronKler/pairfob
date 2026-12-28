@@ -97,9 +97,10 @@ Or set `PAIRFOB_RUNTIME=core` (or `herdr`) for a foreground `pairfob run`.
 the absolute `PAIRFOB_HC` in the login service, so the computer keeps the
 runtime you chose.
 
-Start Claude Code as usual with `hc run --bg claude`. On the phone, open
-the session and choose **… → Chat**. When Claude Code publishes a local
-record for the running process, Pairfob recognizes even an existing session
+Pairfob daemons through v1.4.19 only show the terminal in hc. With a daemon
+that supports hc Chat, start Claude Code as usual with `hc run --bg claude`.
+On the phone, open the session and choose **… → Chat**. When Claude Code
+publishes a local record for the running process, Pairfob recognizes even an existing session
 without hooks or a restart. Claude and the Pairfob service must use the same
 Claude profile.
 
