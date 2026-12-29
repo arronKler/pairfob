@@ -40,25 +40,27 @@ type herdrTerminalRecord struct {
 }
 
 func (h *Herdr) OpenTerminal(ctx context.Context, open TerminalOpen) (TerminalController, error) {
-	if !validResourceID.MatchString(open.PaneID) || !ValidTerminalSize(open.Cols, open.Rows) {
+	// Herdr expects the target first and does not accept a "--" separator.
+	if !validResourceID.MatchString(open.PaneID) || strings.HasPrefix(open.PaneID, "-") ||
+		open.PaneID == "help" || !ValidTerminalSize(open.Cols, open.Rows) {
 		return nil, invalidFault("terminal.open", "invalid terminal target or size")
 	}
 	binary, err := h.resolveBinary()
 	if err != nil {
 		return nil, err
 	}
-	args := make([]string, 0, 13)
+	args := make([]string, 0, 11)
 	if open.Session.Name != "" {
 		if _, err := h.socketFor(open.Session); err != nil {
 			return nil, err
 		}
 		args = append(args, "--session", open.Session.Name)
 	}
-	args = append(args, "terminal", "session", "control")
+	args = append(args, "terminal", "session", "control", open.PaneID)
 	if open.Takeover {
 		args = append(args, "--takeover")
 	}
-	args = append(args, "--cols", strconv.Itoa(open.Cols), "--rows", strconv.Itoa(open.Rows), "--", open.PaneID)
+	args = append(args, "--cols", strconv.Itoa(open.Cols), "--rows", strconv.Itoa(open.Rows))
 
 	procCtx, cancel := context.WithCancel(context.Background())
 	cmd := exec.CommandContext(procCtx, binary, args...)
@@ -291,10 +293,11 @@ func terminalOpenFault(message string, cause error) error {
 	switch {
 	case strings.Contains(lower, "not found"):
 		code = CodeNotFound
-	case strings.Contains(lower, "owner") || strings.Contains(lower, "attach") || strings.Contains(lower, "control") || strings.Contains(lower, "read in progress"):
-		code = CodeConflict
 	case strings.Contains(lower, "unsupported") || strings.Contains(lower, "unknown"):
 		code = CodeUnsupported
+	// Only an existing client warrants prompting the user to take over.
+	case strings.Contains(lower, "already has an attached client") || strings.Contains(lower, "retry with --takeover"):
+		code = CodeConflict
 	}
 	return &Fault{Code: code, Operation: "terminal.open", Outcome: OutcomeNotApplied, Retry: RetryUserOnly, SafeMessage: message, Cause: cause}
 }

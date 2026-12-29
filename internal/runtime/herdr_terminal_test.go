@@ -130,8 +130,9 @@ func TestResolveHerdrBinaryFallsBackToHomeLocal(t *testing.T) {
 	}
 }
 
-func TestHerdrTerminalRejectsInvalidSessionAndUsesDoubleDash(t *testing.T) {
+func TestHerdrTerminalRejectsInvalidSessionAndTarget(t *testing.T) {
 	herdr := NewHerdr("/unused.sock")
+	herdr.TerminalBinary = writeTerminalFixture(t, "exit 1")
 	if _, err := herdr.OpenTerminal(context.Background(), TerminalOpen{
 		Session: NamedSession("alpha"), PaneID: "w0:p1", Cols: 80, Rows: 24,
 	}); err == nil || !strings.Contains(err.Error(), "multi-session disabled") {
@@ -147,23 +148,62 @@ func TestHerdrTerminalRejectsInvalidSessionAndUsesDoubleDash(t *testing.T) {
 		}
 	}
 
-	argsLog := filepath.Join(t.TempDir(), "args.txt")
-	t.Setenv("PAIRFOB_TERMINAL_ARGS_LOG", argsLog)
+	for _, target := range []string{"-flaglike", "--takeover", "--help", "help"} {
+		_, err := herdr.OpenTerminal(context.Background(), TerminalOpen{PaneID: target, Cols: 80, Rows: 24})
+		if fault, ok := AsFault(err); !ok || fault.Code != CodeInvalid {
+			t.Errorf("target %q err = %v, want invalid", target, err)
+		}
+	}
+}
+
+func TestHerdrTerminalControlArgs(t *testing.T) {
+	herdr := NewHerdr("/unused.sock")
+	herdr.Multi = true
 	herdr.TerminalBinary = writeTerminalFixture(t, `
 printf '%s\n' "$@" > "$PAIRFOB_TERMINAL_ARGS_LOG"
 printf '%s\n' '{"type":"terminal.frame","seq":1,"encoding":"ansi","width":80,"height":24,"full":true,"bytes":""}'
 `)
-	controller, err := herdr.OpenTerminal(context.Background(), TerminalOpen{
-		PaneID: "-flaglike", Cols: 80, Rows: 24, Takeover: true,
-	})
-	if err != nil {
-		t.Fatal(err)
+	for _, tc := range []struct {
+		open TerminalOpen
+		want string
+	}{
+		{TerminalOpen{PaneID: "w0:p1", Cols: 80, Rows: 24},
+			"terminal session control w0:p1 --cols 80 --rows 24"},
+		{TerminalOpen{Session: NamedSession("alpha"), PaneID: "w0:p2", Cols: 100, Rows: 30, Takeover: true},
+			"--session alpha terminal session control w0:p2 --takeover --cols 100 --rows 30"},
+	} {
+		argsLog := filepath.Join(t.TempDir(), "args.txt")
+		t.Setenv("PAIRFOB_TERMINAL_ARGS_LOG", argsLog)
+		controller, err := herdr.OpenTerminal(context.Background(), tc.open)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = controller.Close()
+		got, err := os.ReadFile(argsLog)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := strings.ReplaceAll(tc.want, " ", "\n") + "\n"; string(got) != want {
+			t.Errorf("argv = %q, want %q", got, want)
+		}
 	}
-	_ = controller.Close()
-	gotArgs := waitForFileText(t, argsLog, "--", "-flaglike")
-	lines := strings.Split(strings.TrimSpace(gotArgs), "\n")
-	if len(lines) < 2 || lines[len(lines)-2] != "--" || lines[len(lines)-1] != "-flaglike" {
-		t.Fatalf("args = %q, want -- before -flaglike", lines)
+}
+
+func TestHerdrTerminalOpenFault(t *testing.T) {
+	for _, tc := range []struct {
+		message string
+		want    ErrorCode
+	}{
+		{"terminal attach failed: terminal term_123 already has an attached client; retry with --takeover", CodeConflict},
+		{"terminal session control failed: terminal target w9:p9 not found", CodeNotFound},
+		{"unknown terminal session control option: 80\nusage: herdr terminal session control <target> [--takeover] [--cols N] [--rows N]", CodeUnsupported},
+		{"terminal attach failed: connection is not pending terminal attach", CodeOffline},
+		{"terminal session control failed: connection refused", CodeOffline},
+	} {
+		fault, ok := AsFault(terminalOpenFault(tc.message, nil))
+		if !ok || fault.Code != tc.want {
+			t.Errorf("%q: got %#v, want %s", tc.message, fault, tc.want)
+		}
 	}
 }
 
