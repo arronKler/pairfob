@@ -194,6 +194,7 @@ func TestHerdrTerminalOpenFault(t *testing.T) {
 		message string
 		want    ErrorCode
 	}{
+		{"terminal attach failed: terminal term_123 has a read in progress; retry", CodeRateLimited},
 		{"terminal attach failed: terminal term_123 already has an attached client; retry with --takeover", CodeConflict},
 		{"terminal session control failed: terminal target w9:p9 not found", CodeNotFound},
 		{"unknown terminal session control option: 80\nusage: herdr terminal session control <target> [--takeover] [--cols N] [--rows N]", CodeUnsupported},

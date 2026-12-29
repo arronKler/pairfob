@@ -592,6 +592,7 @@ export const zh = {
   "ft.webglUnavailable": "当前浏览器不支持 WebGL2 终端渲染",
   "ft.takeoverAsk": "另一个终端客户端正在控制这个 pane。要从这里接管输入和窗口大小吗？",
   "ft.openFail": "无法打开终端：{error}",
+  "ft.busy": "终端正忙，请稍后重试。",
   "ft.paused": "终端连接已暂停",
   "ft.gap": "终端画面出现缺口，请点重连",
   "ft.tooFast": "终端输出过快，请点重连",

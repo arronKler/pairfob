@@ -589,6 +589,7 @@ export const en: { [K in keyof typeof zh]: string } = {
   "ft.webglUnavailable": "WebGL2 terminal rendering is unavailable",
   "ft.takeoverAsk": "Another terminal client is controlling this pane. Take over input and size from here?",
   "ft.openFail": "Could not open the terminal: {error}",
+  "ft.busy": "The terminal is busy. Try again in a moment.",
   "ft.paused": "Terminal connection paused",
   "ft.gap": "The terminal skipped frames. Tap reconnect",
   "ft.tooFast": "Terminal output is too fast. Tap reconnect",

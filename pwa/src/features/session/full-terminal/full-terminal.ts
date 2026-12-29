@@ -460,7 +460,9 @@ async function openBridge(takeover: boolean): Promise<void> {
         return;
       }
     }
-    terminalStatus.fail(copy("ft.openFail", { error: messageCopy(error) }));
+    terminalStatus.fail(error instanceof ProtocolError && error.code === "rate_limited"
+      ? copy("ft.busy")
+      : copy("ft.openFail", { error: messageCopy(error) }));
   } finally {
     if (version === bridgeVersion) {
       opening = false;

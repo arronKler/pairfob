@@ -3,6 +3,8 @@ package daemon
 import (
 	"encoding/base64"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -117,6 +119,40 @@ func TestTerminalRPCRequiresOperationIDAndLivePane(t *testing.T) {
 		"operation_id": terminalOperation(0), "pane_id": "missing", "cols": 80, "rows": 24, "takeover": false,
 	}); err == nil || err.Error() != "pane_not_found" {
 		t.Fatalf("missing pane = %v", err)
+	}
+}
+
+func TestTerminalOpenDistinguishesPendingReadFromAttachedClient(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		reason   string
+		takeover bool
+		want     string
+	}{
+		{"reading", "has a read in progress; retry", false, "rate_limited"},
+		{"reading during takeover", "has a read in progress; retry", true, "rate_limited"},
+		{"occupied", "already has an attached client; retry with --takeover", false, "conflict"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			herdr := runtime.NewHerdr("/unused.sock")
+			herdr.TerminalBinary = filepath.Join(t.TempDir(), "herdr")
+			script := `#!/bin/sh
+printf '%s\n' '{"type":"terminal.closed","reason":"terminal attach failed: terminal term_123 ` + tc.reason + `"}'
+`
+			if err := os.WriteFile(herdr.TerminalBinary, []byte(script), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			_, client := runtimeRPCClient(t, struct {
+				runtime.Runtime
+				runtime.TerminalOpener
+			}{runtime.NewFake(), herdr})
+			_, err := client.RPC("TerminalOpen", map[string]any{
+				"operation_id": terminalOperation(0), "pane_id": "w0:p1", "cols": 80, "rows": 24, "takeover": tc.takeover,
+			})
+			if err == nil || err.Error() != tc.want {
+				t.Fatalf("TerminalOpen error = %v, want %s", err, tc.want)
+			}
+		})
 	}
 }
 

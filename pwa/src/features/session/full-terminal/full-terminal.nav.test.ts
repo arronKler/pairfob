@@ -4,6 +4,7 @@ import { act } from "react";
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 import { lang, setLang } from "../../../lib/i18n";
 import type { LiveSession } from "../../../lib/protocol/client";
+import { ProtocolError } from "../../../lib/protocol/errors";
 
 let visibility: DocumentVisibilityState = "visible";
 let baselineLang: ReturnType<typeof lang> = "zh";
@@ -410,6 +411,27 @@ describe("complete-terminal remembers its mode per pane", () => {
     expect(currentScreen()).toBe("home");
     expect(composeDraft()).toBe("");
     expect(paneTermMode("p1")).toBe("guided");
+  });
+
+  test("a busy terminal waits for a manual retry without taking over", async () => {
+    const attempts: boolean[] = [];
+    const session = live();
+    session.terminalOpen = async (paneId, cols, rows, takeover) => {
+      attempts.push(!!takeover);
+      if (attempts.length === 1) throw new ProtocolError("rate_limited");
+      return {
+        operationId: "op_AAECAwQFBgcICQoL", terminalId: "term_11111111111111111111111111111111",
+        paneId, cols, rows, encoding: "ansi" as const,
+      };
+    };
+    bootFullTerminal(session);
+    const status = app.querySelector<HTMLElement>(".full-terminal-state");
+    await waitUntil(() => status?.dataset.stage === "error", "terminal busy notice");
+    expect(status?.textContent).toContain("终端正忙，请稍后重试。");
+    expect(attempts).toEqual([false]);
+    click(".full-terminal-state-retry");
+    await waitUntil(() => status?.dataset.stage === "live", "terminal reopened");
+    expect(attempts).toEqual([false, false]);
   });
 
   test("a stale open failure cannot replace the reconnecting state", async () => {

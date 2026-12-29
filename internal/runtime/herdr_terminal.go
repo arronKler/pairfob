@@ -295,6 +295,9 @@ func terminalOpenFault(message string, cause error) error {
 		code = CodeNotFound
 	case strings.Contains(lower, "unsupported") || strings.Contains(lower, "unknown"):
 		code = CodeUnsupported
+	case strings.Contains(lower, "has a read in progress"):
+		// Herdr refuses even a takeover until the pending read finishes.
+		code = CodeRateLimited
 	// Only an existing client warrants prompting the user to take over.
 	case strings.Contains(lower, "already has an attached client") || strings.Contains(lower, "retry with --takeover"):
 		code = CodeConflict
