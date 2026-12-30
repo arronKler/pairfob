@@ -9,31 +9,39 @@ import (
 
 // /proc/PID/stat field 22 is the start tick within this boot. The command
 // in field 2 may contain spaces or parentheses. Only split after its last ')'.
-func coreProcessGeneration(pid int) (string, int, error) {
+func coreProcessGeneration(pid int) (coreProcessInfo, error) {
 	if pid <= 1 {
-		return "", 0, errors.New("invalid process")
+		return coreProcessInfo{}, errors.New("invalid process")
 	}
 	data, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
 	if err != nil {
-		return "", 0, err
+		return coreProcessInfo{}, err
 	}
-	end := strings.LastIndexByte(string(data), ')')
-	fields := strings.Fields(string(data[end+1:]))
-	if end < 0 || len(fields) <= 19 || fields[0] == "Z" {
-		return "", 0, errors.New("process generation unavailable")
+	stat := string(data)
+	start, end := strings.IndexByte(stat, '('), strings.LastIndexByte(stat, ')')
+	fields := strings.Fields(stat[end+1:])
+	if start < 0 || end <= start || len(fields) <= 19 || fields[0] == "Z" {
+		return coreProcessInfo{}, errors.New("process generation unavailable")
 	}
-	var leader int
-	if fields[1] == fields[2] {
-		leader, _ = strconv.Atoi(fields[1])
+	parent, err := strconv.Atoi(fields[1])
+	if err != nil {
+		return coreProcessInfo{}, err
+	}
+	group, err := strconv.Atoi(fields[2])
+	if err != nil {
+		return coreProcessInfo{}, err
 	}
 	if _, err := strconv.ParseUint(fields[19], 10, 64); err != nil {
-		return "", 0, err
+		return coreProcessInfo{}, err
 	}
 	boot, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
 	if err != nil {
-		return "", 0, err
+		return coreProcessInfo{}, err
 	}
-	return strings.TrimSpace(string(boot)) + ":" + fields[19], leader, nil
+	return coreProcessInfo{
+		birth:  strings.TrimSpace(string(boot)) + ":" + fields[19],
+		parent: parent, group: group, name: stat[start+1 : end],
+	}, nil
 }
 
 // A shared Claude profile can contain records from other hosts or containers.

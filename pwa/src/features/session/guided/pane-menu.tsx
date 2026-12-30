@@ -166,9 +166,13 @@ function PaneMenu({ modal, agent, full, chat }: MenuContext) {
     setStatus(lines === null ? t("err.copyDenied") : lines === 0 ? t("pm.copyEmpty") : t("pm.copiedLines", { n: String(lines) }));
   };
   const layoutValue = !layout ? "" : layout.zoomed ? t("pm.layoutZoomed") : t("pm.layoutCells", { n: String(layout.panes.length) });
+  // A saved Chat preference can outlive the transcript binding. Show the
+  // mounted fallback without overwriting the preference for the next open.
+  const preferred = paneTermMode(openPaneId());
+  const mode = preferred === "agent" && !chat ? (full ? "full" : "guided") : preferred;
   return <PanePage className="pane-menu-root">
     {agent && <IdentityHead modal={modal} agent={agent} onCopied={setStatus} />}
-    <PaneModeSetting modal={modal} mode={paneTermMode(openPaneId())} />
+    <PaneModeSetting modal={modal} mode={mode} />
     <MenuTiles>
       {!chat && <MenuTile icon={<Copy size={22} />} label={t("pm.tileCopy")} aria={t("menu.copyScreen")} disabled={copying} onClick={() => void copy()} />}
       {caps.create_tab && agent && <MenuTile icon={<Plus size={22} />} label={t("pm.tileNewTab")} aria={t("menu.newTab")}

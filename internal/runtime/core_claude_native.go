@@ -15,14 +15,36 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// A nonzero leader returned with the generation is both the parent and
-// process group leader. This is how hc reports a non-execing sh -c job.
-func coreProcessBirth(pid, shell int) (string, error) {
-	birth, leader, err := coreProcessGeneration(pid)
-	if err == nil && shell != 0 && leader != shell {
-		return "", errors.New("Claude is outside the foreground shell job")
+type coreProcessInfo struct {
+	birth  string
+	parent int
+	group  int
+	name   string
+}
+
+// Hook reports still require a direct child of the foreground wrapper.
+func coreProcessBirth(pid, wrapper int) (string, error) {
+	process, err := coreProcessGeneration(pid)
+	if err == nil && wrapper != 0 && (process.parent != wrapper || process.group != wrapper) {
+		return "", errors.New("Claude is outside the foreground job")
 	}
-	return birth, err
+	return process.birth, err
+}
+
+// A quoted hc command can leave sh -c in front of clauth. Allow just that
+// extra hop, verified by the OS, within the same foreground process group.
+func nativeClaudeLeader(process coreProcessInfo) int {
+	if process.group <= 1 || process.parent <= 1 {
+		return 0
+	}
+	if process.parent == process.group {
+		return process.group
+	}
+	parent, err := coreProcessGeneration(process.parent)
+	if err != nil || parent.name != "clauth" || parent.parent != process.group || parent.group != process.group {
+		return 0
+	}
+	return process.group
 }
 
 // Claude Code publishes one live record per interactive process, including
@@ -44,7 +66,7 @@ func bindCoreClaudeSessions(ctx context.Context, coreID string, terminals []core
 		if ctx.Err() != nil {
 			return
 		}
-		leader, shell := coreClaudeJob(t)
+		leader, wrapped := coreClaudeJob(t)
 		if leader == 0 || t.CreatedMS == 0 {
 			continue
 		}
@@ -54,7 +76,7 @@ func bindCoreClaudeSessions(ctx context.Context, coreID string, terminals []core
 				defer sessions.dir.Close()
 			}
 		}
-		if record, found := sessions.lookup(ctx, leader, shell); found {
+		if record, found := sessions.lookup(ctx, leader, wrapped); found {
 			// An ambiguous job or a stale record must not revive an older hook.
 			if record.SessionID != "" && record.StartedAt >= t.CreatedMS {
 				terminals[i].session = claudeSessionRef(record.SessionID)
@@ -62,7 +84,7 @@ func bindCoreClaudeSessions(ctx context.Context, coreID string, terminals []core
 		} else {
 			// Older CLIs may not publish a process record. A verified local
 			// hook is an independent binding for those sessions.
-			terminals[i].session = hookClaudeSession(ctx, coreID, t, leader, shell)
+			terminals[i].session = hookClaudeSession(ctx, coreID, t, leader, wrapped)
 		}
 	}
 }
@@ -70,7 +92,7 @@ func bindCoreClaudeSessions(ctx context.Context, coreID string, terminals []core
 type nativeClaudeSessions struct {
 	dir    *os.File
 	domain string
-	// Only sh -c jobs need a directory listing, at most once per snapshot.
+	// Only wrapped jobs need a directory listing, at most once per snapshot.
 	children map[int]nativeClaudeRecord
 }
 
@@ -103,39 +125,39 @@ func claudeOwnedFile(fd int, kind uint32) bool {
 		uint32(stat.Mode)&unix.S_IFMT == kind && stat.Mode&0022 == 0
 }
 
-func (s *nativeClaudeSessions) record(pid int) (nativeClaudeRecord, int) {
+func (s *nativeClaudeSessions) record(pid int) (nativeClaudeRecord, coreProcessInfo) {
 	var r nativeClaudeRecord
 	name := strconv.Itoa(pid) + ".json"
 	fd, err := unix.Openat(int(s.dir.Fd()), name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if err != nil {
-		return r, 0
+		return r, coreProcessInfo{}
 	}
 	f := os.NewFile(uintptr(fd), name)
 	defer f.Close()
 	if !claudeOwnedFile(fd, unix.S_IFREG) {
-		return r, 0
+		return r, coreProcessInfo{}
 	}
 	const limit = 64 << 10
 	data, err := io.ReadAll(io.LimitReader(f, limit+1))
 	if err != nil || len(data) > limit || json.Unmarshal(data, &r) != nil {
-		return nativeClaudeRecord{}, 0
+		return nativeClaudeRecord{}, coreProcessInfo{}
 	}
 	if r.PID != pid || r.PIDDomain != s.domain || r.Kind != "interactive" ||
 		r.Entrypoint != "cli" || r.ProcStart == "" || !localSessionID.MatchString(r.SessionID) {
-		return nativeClaudeRecord{}, 0
+		return nativeClaudeRecord{}, coreProcessInfo{}
 	}
-	birth, leader, err := coreProcessGeneration(pid)
-	if err != nil || nativeClaudeProcStart(birth) != r.ProcStart {
-		return nativeClaudeRecord{}, 0
+	process, err := coreProcessGeneration(pid)
+	if err != nil || nativeClaudeProcStart(process.birth) != r.ProcStart {
+		return nativeClaudeRecord{}, coreProcessInfo{}
 	}
-	return r, leader
+	return r, process
 }
 
-func (s *nativeClaudeSessions) lookup(ctx context.Context, leader int, shell bool) (nativeClaudeRecord, bool) {
+func (s *nativeClaudeSessions) lookup(ctx context.Context, leader int, wrapped bool) (nativeClaudeRecord, bool) {
 	if s.dir == nil || s.domain == "" {
 		return nativeClaudeRecord{}, false
 	}
-	if !shell {
+	if !wrapped {
 		r, _ := s.record(leader)
 		return r, r.PID != 0
 	}
@@ -146,8 +168,8 @@ func (s *nativeClaudeSessions) lookup(ctx context.Context, leader int, shell boo
 	return r, ok
 }
 
-// Shell leaders have no Claude record of their own. Index only live direct
-// children in the parent's group. Never pick one of several by file order.
+// Wrappers have no Claude record of their own. Never pick one of several
+// live sessions in a job by file order.
 func (s *nativeClaudeSessions) indexChildren(ctx context.Context) {
 	s.children = make(map[int]nativeClaudeRecord)
 	const limit = 1024
@@ -167,7 +189,8 @@ func (s *nativeClaudeSessions) indexChildren(ctx context.Context) {
 		if err != nil || pid <= 1 || strconv.Itoa(pid) != stem {
 			continue
 		}
-		r, leader := s.record(pid)
+		r, process := s.record(pid)
+		leader := nativeClaudeLeader(process)
 		if leader <= 1 {
 			continue
 		}

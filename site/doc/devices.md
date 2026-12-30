@@ -101,8 +101,13 @@ Pairfob daemons through v1.4.19 only show the terminal in hc. With a daemon
 that supports hc Chat, start Claude Code as usual with `hc run --bg claude`.
 On the phone, open the session and choose **… → Chat**. When Claude Code
 publishes a local record for the running process, Pairfob recognizes even an existing session
-without hooks or a restart. Claude and the Pairfob service must use the same
-Claude profile.
+without hooks or a restart.
+
+Claude and the Pairfob service need to share the `sessions/` and `projects/`
+directories. For `hc run --bg clauth start work`, the account's directories
+can link back to `~/.claude`. Keep Pairfob on that shared profile. Pairfob
+doesn't search isolated accounts. The protocol number for hc is independent
+of the Herdr TUI protocol.
 
 For older versions without process records, Pairfob automatically prepares
 compatibility hooks when launching the `claude` template. For a manually

@@ -16,6 +16,7 @@ import {
   TERM_WRAP_KEY,
   listGroup,
   listGroupCollapsed,
+  paneTermMode,
   resetHerdPresentationChoices,
   setListGroup,
   setListGroupCollapsed,
@@ -264,6 +265,18 @@ test("full terminal keeps reconnect and applies width in place, with no wrap swi
   expect(termFit()).toBe("pan");
   expect(termCols()).toBe(100);
   for (const cols of TERM_COL_PRESETS) expect(radio(t("pane.panColsAria", { cols })).getAttribute("aria-checked")).toBe(String(cols === 100));
+});
+
+test("an unbound hc terminal shows Control even when Chat was saved", () => {
+  applyCapabilities({ ...NO_OPERATION_CAPABILITIES, history: true }, ["claude"]);
+  seedAgents([{ ...card("p1"), agent: "claude-code", terminal_id: "t1" }]);
+  setPaneTermMode("p1", "agent");
+  act(openPaneMenu);
+  expect(radio(TERM_MODE_MENU.guided).getAttribute("aria-checked")).toBe("true");
+  expect(radio(TERM_MODE_MENU.agent).getAttribute("aria-checked")).toBe("false");
+  expect(radio(TERM_MODE_MENU.agent).disabled).toBeTrue();
+  expect(document.querySelector(".pane-mode-hint")?.textContent).toContain(t("pm.modeAgentOff"));
+  expect(paneTermMode("p1")).toBe("agent");
 });
 
 test("agent chat omits terminal settings and screen actions while retaining pane operations", () => {

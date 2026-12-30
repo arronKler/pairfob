@@ -51,10 +51,18 @@ On Linux and macOS, start Claude as usual with `hc run --bg claude`.
 Pairfob can also recognize sessions that predate daemon startup. It reads
 `sessions/<pid>.json` under the Claude profile on each snapshot. Only an
 interactive CLI record matching the local PID domain, live process start and
-terminal lifetime qualifies. A foreground `sh -c` wrapper must have exactly
-one matching direct child in the same process group. Session changes such as
+terminal lifetime qualifies. For a foreground `clauth` or `sh -c` wrapper,
+there must be exactly one matching direct child in the same process group.
+For `sh -c` launching `clauth`, the daemon also accepts its Claude child
+after checking both parent links and the group with the OS. It never
+parses the shell command to infer ancestry. Session changes such as
 `/clear` replace the ID without a restart. No settings change is needed to
 observe these manually launched sessions.
+
+With clauth's shared profiles, point the daemon at the shared Claude root
+(normally `~/.claude`). A launcher's per-session `CLAUDE_CONFIG_DIR` may
+link `sessions/` and `projects/` back to that root. The daemon reads the
+shared directories directly and does not search private account profiles.
 
 Older CLIs without live records can use hooks. Pairfob prepares them when
 launching the local `claude` template. For manual launches with these CLIs,

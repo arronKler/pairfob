@@ -158,7 +158,7 @@ func TestCoreNativeClaudeTakesPrecedenceOverEarlierHook(t *testing.T) {
 	}
 }
 
-func TestCoreNativeClaudeShellRequiresUniqueChild(t *testing.T) {
+func TestCoreNativeClaudeWrapperRequiresUniqueChild(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("CLAUDE_CONFIG_DIR", root)
 	dir := filepath.Join(root, "sessions")
@@ -183,15 +183,18 @@ func TestCoreNativeClaudeShellRequiresUniqueChild(t *testing.T) {
 	if _, err := fmt.Fscan(bufio.NewReader(out), &first, &second); err != nil {
 		t.Fatal(err)
 	}
-	terminal := coreTerminal{Address: "t1", State: "live", CreatedMS: 1, Foreground: &coreForeground{
-		PID: cmd.Process.Pid, Argv: []string{"sh", "-c", "claude"},
-	}}
 	check := func(want bool) {
 		t.Helper()
-		list := []coreTerminal{terminal}
-		bindCoreClaudeSessions(context.Background(), "core", list)
-		if (list[0].session != nil) != want {
-			t.Fatalf("expected shell binding %v", want)
+		for _, fg := range []coreForeground{
+			{PID: cmd.Process.Pid, Argv: []string{"sh", "-c", "claude"}},
+			{PID: cmd.Process.Pid, Name: "clauth"},
+			{PID: cmd.Process.Pid, Argv: []string{"/bin/clauth", "start", "work"}},
+		} {
+			list := []coreTerminal{{Address: "t1", State: "live", CreatedMS: 1, Foreground: &fg}}
+			bindCoreClaudeSessions(context.Background(), "core", list)
+			if (list[0].session != nil) != want {
+				t.Fatalf("expected binding %v for %+v", want, fg)
+			}
 		}
 	}
 	for _, pid := range []int{os.Getpid(), first, second} {
@@ -199,5 +202,83 @@ func TestCoreNativeClaudeShellRequiresUniqueChild(t *testing.T) {
 		r.SessionID = fmt.Sprintf("child-session-%d", pid)
 		writeClaudeRecord(t, filepath.Join(dir, strconv.Itoa(pid)+".json"), r)
 		check(pid == first)
+	}
+}
+
+func TestCoreNativeClaudeUnderClauthTemplate(t *testing.T) {
+	// Run this test binary as the intermediate launcher, so its kernel
+	// process name is independent of the foreground shell's command line.
+	if os.Getenv("PAIRFOB_TEST_CLAUTH_CHILD") == "1" {
+		child := exec.Command("sleep", "60")
+		if err := child.Start(); err != nil {
+			t.Fatal(err)
+		}
+		fmt.Println(child.Process.Pid)
+		_ = child.Wait()
+		return
+	}
+	root := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", root)
+	dir := filepath.Join(root, "sessions")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	binary, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(binary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"clauth", "another"} {
+		t.Run(name, func(t *testing.T) {
+			launcher := filepath.Join(root, name)
+			if err := os.WriteFile(launcher, data, 0700); err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.Command("/bin/sh", "-c", `"$1" -test.run '^TestCoreNativeClaudeUnderClauthTemplate$' & wait`, "sh", launcher)
+			cmd.Env = append(os.Environ(), "PAIRFOB_TEST_CLAUTH_CHILD=1")
+			cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+			out, err := cmd.StdoutPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+				_ = cmd.Wait()
+			}()
+			var pid int
+			if _, err := fmt.Fscan(out, &pid); err != nil {
+				t.Fatal(err)
+			}
+			r := nativeClaudeFixture(t, pid)
+			writeClaudeRecord(t, filepath.Join(dir, strconv.Itoa(pid)+".json"), r)
+			leader := cmd.Process.Pid
+			fg := &coreForeground{PID: leader, Argv: []string{"sh", "-c", "clauth start work"}}
+			list := []coreTerminal{{Address: "t1", State: "live", CreatedMS: 1, Foreground: fg}}
+			bindCoreClaudeSessions(context.Background(), "core", list)
+			if name == "clauth" {
+				if list[0].session == nil || list[0].session.Value != r.SessionID {
+					t.Fatal("missing session under clauth")
+				}
+			} else if list[0].session != nil {
+				t.Fatal("terminal argv was trusted instead of verifying the launcher")
+			}
+			if _, err := coreProcessBirth(pid, leader); err == nil {
+				t.Fatal("a grandchild cannot report a direct hook binding")
+			}
+			process, err := coreProcessGeneration(pid)
+			if err != nil {
+				t.Fatal(err)
+			}
+			process.group = pid
+			if nativeClaudeLeader(process) != 0 {
+				t.Fatal("accepted a child outside the foreground group")
+			}
+		})
 	}
 }

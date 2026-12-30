@@ -32,7 +32,7 @@ func coreClaudePath(coreID string, t coreTerminal) (string, error) {
 
 // OSC status can arrive after SessionStart, or be missing altogether. It
 // cannot substitute for a Claude process in the foreground of this terminal.
-func coreClaudeJob(t coreTerminal) (leader int, shell bool) {
+func coreClaudeJob(t coreTerminal) (leader int, wrapped bool) {
 	fg := t.Foreground
 	if t.State != "live" || fg == nil || fg.PID <= 1 || !coreAddressPartPattern.MatchString(t.Address) {
 		return 0, false
@@ -43,8 +43,11 @@ func coreClaudeJob(t coreTerminal) (leader int, shell bool) {
 	if fg.Name == "claude" || claudeCommand(fg.Argv) {
 		return fg.PID, false
 	}
-	// Template commands run under sh -c. Some shells stay as the group
-	// leader. The hook must then be exec'd by that shell's direct Claude child.
+	// clauth supervises Claude rather than exec'ing it. Like a non-execing
+	// template shell, it remains the terminal's foreground group leader.
+	if fg.Name == "clauth" || (len(fg.Argv) > 0 && filepath.Base(fg.Argv[0]) == "clauth") {
+		return fg.PID, true
+	}
 	if len(fg.Argv) >= 3 && filepath.Base(fg.Argv[0]) == "sh" && fg.Argv[1] == "-c" {
 		return fg.PID, true
 	}
@@ -63,8 +66,8 @@ func claudeCommand(argv []string) bool {
 }
 
 func coreClaudeReporter(ctx context.Context, t coreTerminal) (int, int, error) {
-	leader, shell := coreClaudeJob(t)
-	if shell {
+	leader, wrapped := coreClaudeJob(t)
+	if wrapped {
 		pid := os.Getppid()
 		data, err := exec.CommandContext(ctx, "/bin/ps", "-p", strconv.Itoa(pid), "-o", "args=").Output()
 		if err == nil && claudeCommand(strings.Fields(string(data))) {
@@ -95,11 +98,11 @@ func (c *Core) ReportClaudeBinding(ctx context.Context, terminal string, report 
 	if err != nil {
 		return err
 	}
-	pid, shell, err := coreClaudeReporter(ctx, t)
+	pid, wrapper, err := coreClaudeReporter(ctx, t)
 	if err != nil {
 		return err
 	}
-	birth, err := coreProcessBirth(pid, shell)
+	birth, err := coreProcessBirth(pid, wrapper)
 	if err != nil {
 		return err
 	}
@@ -139,7 +142,7 @@ func coreClaudeForeground(ctx context.Context, conn coreTransport, terminal stri
 
 // Revalidate against terminal.list on every snapshot, including after a
 // daemon restart. An exited or replaced process invalidates even a missed end.
-func hookClaudeSession(ctx context.Context, coreID string, t coreTerminal, leader int, shell bool) *AgentSessionRef {
+func hookClaudeSession(ctx context.Context, coreID string, t coreTerminal, leader int, wrapped bool) *AgentSessionRef {
 	if ctx.Err() != nil {
 		return nil
 	}
@@ -149,10 +152,10 @@ func hookClaudeSession(ctx context.Context, coreID string, t coreTerminal, leade
 	}
 	record, err := readLocalAgentBinding(path)
 	if err != nil || record.Version != 1 || record.Agent != "claude" || record.Cleared ||
-		record.TerminalID != t.Address || (!shell && record.ProcessID != leader) || record.Sequence <= 0 || !localSessionID.MatchString(record.SessionID) {
+		record.TerminalID != t.Address || (!wrapped && record.ProcessID != leader) || record.Sequence <= 0 || !localSessionID.MatchString(record.SessionID) {
 		return nil
 	}
-	if !shell {
+	if !wrapped {
 		leader = 0
 	}
 	birth, err := coreProcessBirth(record.ProcessID, leader)

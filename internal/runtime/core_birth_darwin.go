@@ -10,19 +10,19 @@ import (
 
 // Snapshots need a generation check per bound terminal. Avoid launching ps on
 // this path and keep sub-second precision even when the OS reuses a PID.
-func coreProcessGeneration(pid int) (string, int, error) {
+func coreProcessGeneration(pid int) (coreProcessInfo, error) {
 	if pid <= 1 || int(int32(pid)) != pid {
-		return "", 0, errors.New("invalid process")
+		return coreProcessInfo{}, errors.New("invalid process")
 	}
 	info, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
 	if err != nil || int(info.Proc.P_pid) != pid || info.Proc.P_starttime.Sec <= 0 {
-		return "", 0, errors.New("process generation unavailable")
+		return coreProcessInfo{}, errors.New("process generation unavailable")
 	}
-	var leader int
-	if info.Eproc.Ppid == info.Eproc.Pgid {
-		leader = int(info.Eproc.Ppid)
-	}
-	return strconv.FormatInt(info.Proc.P_starttime.Nano(), 10), leader, nil
+	return coreProcessInfo{
+		birth:  strconv.FormatInt(info.Proc.P_starttime.Nano(), 10),
+		parent: int(info.Eproc.Ppid), group: int(info.Eproc.Pgid),
+		name: unix.ByteSliceToString(info.Proc.P_comm[:]),
+	}, nil
 }
 
 func nativeClaudePIDDomain() string { return "darwin" }
