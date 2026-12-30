@@ -95,7 +95,16 @@ func (s *Server) Serve() error {
 			}
 			return err
 		}
+		// Close may have stopped the server after Accept returned. Register
+		// the handler before Close can start waiting for the last one.
+		s.mu.Lock()
+		if s.closed {
+			s.mu.Unlock()
+			_ = nc.Close()
+			return nil
+		}
 		s.wg.Add(1)
+		s.mu.Unlock()
 		go func() {
 			defer s.wg.Done()
 			s.handle(nc)
